@@ -92,7 +92,8 @@ import {
   registerChild,
   unregisterChild,
 } from "./run-control.js";
-import { readNodeEvents } from "../services/node-log.js";
+import { readNodeEvents, appendNodeLog } from "../services/node-log.js";
+import { writeAtomicFile } from "../fsutil.js";
 import { buildRunNodes, type RunNodeView } from "../services/node-view.js";
 import { unifiedDiff } from "../services/diff.js";
 import {
@@ -3460,6 +3461,27 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     }
   }
 
+  /** M16-2: agent 담당은 M16-6 어댑터 전까지 시작 자체를 거부한다. */
+  private assertNoAgentAssignee(procedure: string, overrides: unknown): void {
+    const files = [join(this.procforgeDir, "procedures", procedure, "assignees.json")];
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, { kind?: unknown }>;
+        if (Object.values(parsed).some((v) => v?.kind === "agent")) {
+          throw pfError("bad_request", "agent 담당은 아직 지원하지 않음(M16-6)");
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.includes("agent 담당은 아직 지원하지 않음")) throw e;
+      }
+    }
+    if (overrides && typeof overrides === "object") {
+      const values = Object.values(overrides as Record<string, { kind?: unknown }>);
+      if (values.some((v) => v?.kind === "agent")) {
+        throw pfError("bad_request", "agent 담당은 아직 지원하지 않음(M16-6)");
+      }
+    }
+  }
+
   private async prepareRun(
     procedureArg: unknown,
     paramsArg: unknown,
@@ -3515,6 +3537,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       throw pfError("bad_request", `등록되지 않은 절차서입니다: ${ref}`);
     }
     this.validateAssigneeOverrides(overrides, doc.nodes);
+    this.assertNoAgentAssignee(ref, overrides);
     const params = (paramsArg ?? {}) as Record<string, string>;
     const declared = new Set(Object.keys(doc.params ?? {}));
     const unknownParams = Object.keys(params).filter((k) => !declared.has(k));
@@ -3874,6 +3897,81 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     return {
       runs: rows.slice(from, from + limit).map(({ updatedAt: _updatedAt, ...row }) => row),
     };
+  }
+
+  /** M16-2: 사람 대기 할 일에 피드백을 기록하고 실행을 재개한다. */
+  async submitFeedback(input: {
+    runId: string;
+    nodeId: string;
+    verdict: "pass" | "reject";
+    text?: string;
+  }): Promise<{ ok: true }> {
+    const runId = String(input.runId ?? "");
+    const nodeId = String(input.nodeId ?? "");
+    if (!/^\d+(\.\d+)*$/.test(nodeId)) {
+      throw pfError("bad_request", "nodeId가 올바르지 않습니다.");
+    }
+    const st = readRunState(this.procforgeDir, runId);
+    if (!st) throw pfError("not_found", `run ${runId} not found`);
+    if (["done", "failed", "cancelled"].includes(st.status)) {
+      throw pfError("conflict", "이미 종료된 run입니다.");
+    }
+    const waitingNode = st.waiting?.nodeId ?? st.suspended?.nodeId;
+    if (!st.waiting && !st.suspended || waitingNode !== nodeId) {
+      throw pfError("conflict", "기다리는 중이 아닌 할 일입니다.");
+    }
+    if (input.verdict !== "pass" && input.verdict !== "reject") {
+      throw pfError("bad_request", "verdict는 pass|reject 이어야 합니다.");
+    }
+    const text = input.text === undefined ? "" : String(input.text);
+    if (text.length > 4000) throw pfError("bad_request", "text는 최대 4000자");
+    const dir = join(this.procforgeDir, "runs", runId, "feedback");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${nodeId}.json`);
+    if (existsSync(file)) throw pfError("conflict", "이미 제출된 할 일입니다.");
+    const payload = {
+      nodeId,
+      verdict: input.verdict,
+      text,
+      at: new Date().toISOString(),
+    };
+    writeAtomicFile(file, JSON.stringify(payload, null, 2));
+    const back = JSON.parse(readFileSync(file, "utf8")) as typeof payload;
+    if (back.nodeId !== nodeId || back.verdict !== input.verdict || back.text !== text) {
+      throw pfError("internal", "피드백 기록 불일치");
+    }
+    appendRunLog(this.procforgeDir, runId, {
+      level: "info",
+      nodeId,
+      message: `사람 피드백: ${input.verdict}`,
+    });
+    this.resumeRunIfWaiting(runId, st.procedure);
+    return { ok: true };
+  }
+
+  /** M16-2: 절차서 담당자 저장 (시작 시 override와 같은 검증). */
+  async saveAssignees(input: {
+    procedure: string;
+    assignees: Record<string, { kind: string; name?: string }>;
+  }): Promise<{ saved: true; assignees: Record<string, { kind: string; name?: string }> }> {
+    const ref = String(input.procedure ?? "");
+    let nodes: { id: string; kind?: string; dependsOn?: string[]; args?: Record<string, unknown> }[];
+    try {
+      nodes = loadProcedureDoc(this.procforgeDir, ref).doc.nodes;
+    } catch {
+      throw pfError("bad_request", `등록되지 않은 절차서입니다: ${ref}`);
+    }
+    this.validateAssigneeOverrides(input.assignees, nodes);
+    this.assertNoAgentAssignee(ref, input.assignees);
+    const dir = join(this.procforgeDir, "procedures", ref);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "assignees.json");
+    writeAtomicFile(file, JSON.stringify(input.assignees, null, 2));
+    const back = JSON.parse(readFileSync(file, "utf8")) as typeof input.assignees;
+    if (JSON.stringify(back) !== JSON.stringify(input.assignees)) {
+      throw pfError("internal", "담당자 기록 불일치");
+    }
+    return { saved: true, assignees: back };
   }
 
   /**
@@ -4543,9 +4641,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           nodeId: step.nodeId,
           // M10-3-events: run.phase 기계 판독 마커 (기존 문구 유지 + 접미).
           message:
-            step.kind === "need_approval"
-              ? "승인 대기 — 결정을 기다립니다 (phase:waiting-approval)"
-              : "생성값 대기 — 값을 기다립니다 (phase:waiting-input)",
+            step.kind === "need_human"
+              ? "사람 대기 — 피드백을 기다립니다 (phase:waiting-human)"
+              : step.kind === "need_approval"
+                ? "승인 대기 — 결정을 기다립니다 (phase:waiting-approval)"
+                : "생성값 대기 — 값을 기다립니다 (phase:waiting-input)",
         });
         // 테스트 전용 경쟁 재현: waiting 기록 후·캐시 등록 전.
         if (this.onWaitingPersisted) {
@@ -4736,6 +4836,16 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       this.releaseRun(procedure, runId);
       return;
     }
+    const waitingNodeId = st.waiting?.nodeId ?? st.suspended?.nodeId;
+    if (waitingNodeId) {
+      appendNodeLog(this.procforgeDir, runId, {
+        kind: "node_end",
+        nodeId: waitingNodeId,
+        status: "cancelled",
+        at: new Date().toISOString(),
+        durationMs: 0,
+      });
+    }
     writeRunState(this.procforgeDir, {
       ...st,
       status: "cancelled",
@@ -4855,6 +4965,13 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         approvalHint: string;
       }
     | {
+        kind: "need_human";
+        runId: string;
+        sessionId: string;
+        nodeId: string;
+        instruction: string;
+      }
+    | {
         kind: "done";
         runId: string;
         sessionId: string;
@@ -4942,7 +5059,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const failed = report.results.find((r) => r.status === "fail");
     if (susp) {
       const m = /^need_generated:(.*)$/.exec(susp.detail ?? "");
-      const kind = m ? ("need_generated" as const) : ("need_approval" as const);
+      const kind = susp.detail === "need_human"
+        ? ("need_human" as const)
+        : m
+          ? ("need_generated" as const)
+          : ("need_approval" as const);
       const missing = m ? m[1].split(",").filter((s) => s.length > 0) : [];
       const pending = report.results
         .filter(
@@ -5068,6 +5189,15 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           nodeId: st.suspended.nodeId,
           instruction: `노드 ${st.suspended.nodeId}에 생성값이 필요하다 (${missing.join(", ")}). pf_run_supply(runId, nodeId, value)로 제공하라.`,
           inputs,
+        };
+      }
+      if (st.suspended.kind === "need_human") {
+        return {
+          kind: "need_human",
+          runId,
+          sessionId: st.sessionId,
+          nodeId: st.suspended.nodeId,
+          instruction: `노드 ${st.suspended.nodeId}는 사람 피드백을 기다린다. pf_run_feedback 대신 UI의 피드백 제출을 사용하라.`,
         };
       }
       return {

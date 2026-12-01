@@ -4,7 +4,7 @@ import { writeAtomicFile } from "../fsutil.js";
 
 // run 상태 저장소 (M5). runs/<runId>/state.json. App 경유, 어댑터 직접 호출 금지.
 
-export type RunSuspendKind = "need_generated" | "need_approval";
+export type RunSuspendKind = "need_generated" | "need_approval" | "need_human";
 
 export type RunState = {
   version: 1;

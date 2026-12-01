@@ -283,6 +283,13 @@ export const PfRunNextOutputSchema = z.discriminatedUnion("kind", [
     approvalHint: z.string(),
   }),
   z.object({
+    kind: z.literal("need_human"),
+    runId: z.string(),
+    sessionId: z.string(),
+    nodeId: z.string(),
+    instruction: z.string(),
+  }),
+  z.object({
     kind: z.literal("done"),
     runId: z.string(),
     sessionId: z.string(),
@@ -305,7 +312,7 @@ export const PfRunNextOutputSchema = z.discriminatedUnion("kind", [
 export const PfRunSupplyOutputSchema = PfRunNextOutputSchema;
 /** MCP 등록용 loose 형태 (SDK는 union outputSchema 미지원 — 목록 노출·호출 검증용) */
 export const PfRunNextMcpOutputSchema = z.object({
-  kind: z.enum(["need_generated", "need_approval", "done", "failed"]),
+  kind: z.enum(["need_generated", "need_approval", "need_human", "done", "failed"]),
   runId: z.string(),
   sessionId: z.string(),
   nodeId: z.string().optional(),

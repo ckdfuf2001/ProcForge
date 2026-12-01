@@ -45,6 +45,8 @@ export type UiApp = Pick<
   | "listActiveRuns"
   | "listRuns"
   | "listRunNodes"
+  | "submitFeedback"
+  | "saveAssignees"
   | "uiApprovalInfo"
   | "uiApprove"
   | "uiRunApprove"
@@ -655,6 +657,36 @@ export async function createUiServer(opts: {
             "content-security-policy": cspOf(res),
           });
           res.end(content.bytes);
+          return;
+        }
+        // M16-2: 절차서 담당자 저장 (PUT + JSON).
+        if (req.method === "PUT") {
+          const mAssignees = /^\/api\/procedures\/([^/]+)\/assignees$/.exec(url.pathname);
+          if (mAssignees) {
+            const body = (await readJsonBody(req, res)) ?? {};
+            send(
+              res,
+              await opts.app.saveAssignees({
+                procedure: pathId(mAssignees[1], "procedure"),
+                assignees: (body.assignees ?? body) as never,
+              }),
+            );
+            return;
+          }
+        }
+        // M16-2: 사람 피드백 제출.
+        const mFeedback = /^\/api\/runs\/([^/]+)\/nodes\/([^/]+)\/feedback$/.exec(url.pathname);
+        if (req.method === "POST" && mFeedback) {
+          const body = (await readJsonBody(req, res)) ?? {};
+          send(
+            res,
+            await opts.app.submitFeedback({
+              runId: pathId(mFeedback[1], "runId"),
+              nodeId: pathId(mFeedback[2], "nodeId"),
+              verdict: body.verdict as "pass" | "reject",
+              ...(typeof body.text === "string" ? { text: body.text } : {}),
+            }),
+          );
           return;
         }
         // M7-ui4: 쓰기 — POST + JSON만. expectedRevision 필수.

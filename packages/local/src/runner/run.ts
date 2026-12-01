@@ -86,6 +86,63 @@ import type {
 } from "./types.js";
 import { isCancelReject } from "./types.js";
 
+type NodeAssignee = { kind: string; name?: string };
+type HumanFeedback = { verdict: string; text: string };
+
+function readAssigneeMap(file: string): Record<string, NodeAssignee> {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const out: Record<string, NodeAssignee> = {};
+    for (const [id, v] of Object.entries(parsed)) {
+      const kind = (v as { kind?: unknown } | null)?.kind;
+      if (typeof kind !== "string") continue;
+      const name = (v as { name?: unknown } | null)?.name;
+      out[id] = { kind, ...(typeof name === "string" ? { name } : {}) };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** M16-2: 이번 실행 override > 절차서 저장값 > tool */
+function resolveAssignee(
+  procforgeDir: string,
+  runId: string,
+  procedure: string | undefined,
+  nodeId: string,
+): NodeAssignee {
+  const files = [
+    ...(procedure ? [join(procforgeDir, "procedures", procedure, "assignees.json")] : []),
+    join(procforgeDir, "runs", runId, "assignees.json"),
+  ];
+  let out: NodeAssignee = { kind: "tool" };
+  for (const file of files) {
+    const found = readAssigneeMap(file)[nodeId];
+    if (found) out = found;
+  }
+  return out;
+}
+
+function readHumanFeedback(
+  procforgeDir: string,
+  runId: string,
+  nodeId: string,
+): HumanFeedback | undefined {
+  try {
+    const parsed = JSON.parse(
+      readFileSync(join(procforgeDir, "runs", runId, "feedback", `${nodeId}.json`), "utf8"),
+    ) as { verdict?: unknown; text?: unknown };
+    if (parsed.verdict !== "pass" && parsed.verdict !== "reject") return undefined;
+    return {
+      verdict: parsed.verdict,
+      text: typeof parsed.text === "string" ? parsed.text : "",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function orderNodes(nodes: Node[]): Node[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const inScope = new Set(nodes.map((n) => n.id));
@@ -1120,7 +1177,12 @@ async function execNode(
     appendNodeLog(opts.procforgeDir, runId, {
       kind: "node_wait",
       nodeId: n.id,
-      reason: (r.detail ?? "").startsWith("need_generated:") ? "need_generated" : "need_approval",
+      reason:
+        r.detail === "need_human"
+          ? "need_human"
+          : (r.detail ?? "").startsWith("need_generated:")
+            ? "need_generated"
+            : "need_approval",
       at: new Date().toISOString(),
       ...(iteration !== undefined ? { iteration } : {}),
     });
@@ -1151,6 +1213,35 @@ async function execNodeInner(
   selfCarry?: { present: boolean; value: unknown },
 ): Promise<NodeResult> {
   const start = Date.now();
+  // M16-2: human 담당은 도구를 호출하지 않는다 (승인 게이트보다 앞).
+  if (resolveAssignee(opts.procforgeDir, runId, opts.procedure, n.id).kind === "human") {
+    const feedback = readHumanFeedback(opts.procforgeDir, runId, n.id);
+    if (!feedback) {
+      return {
+        nodeId: n.id,
+        status: "suspended",
+        failedConstraints: [],
+        detail: "need_human",
+        durationMs: 0,
+      };
+    }
+    if (feedback.verdict === "reject") {
+      return {
+        nodeId: n.id,
+        status: "fail",
+        failedConstraints: [],
+        detail: `사람 반려: ${feedback.text}`,
+        durationMs: 0,
+      };
+    }
+    outputs.set(n.id, { verdict: "pass", text: feedback.text });
+    return {
+      nodeId: n.id,
+      status: "pass",
+      failedConstraints: [],
+      durationMs: Date.now() - start,
+    };
+  }
   // M5.5-1: map 노드는 항목별 실행으로 분기
   if ((n as { kind?: string }).kind === "map") {
     return execMap(
