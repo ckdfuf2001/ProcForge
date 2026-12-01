@@ -1278,3 +1278,7 @@ argv: [...]}` 고정. runner는 run fs에서 직접 실행해 stdout을 golden�
 - [M14-0] m75 잔재(ready 고착 run + 부분 삭제) 근본 조사 사양. 원인 후보 3개 중 후보 1(`cleanRegisteredTmp`가 rm 전에 registry에서 지워 afterAll 재시도가 공회전함)을 M14-1 대상으로 확정.
 - [M14-1] rm 성공했을 때만 registry에서 지우고, 실패 시 stderr에 오류 코드(`code=`)를 기록한다. m75 afterAll은 hook 60초·재시도 8초 마감(`cleanRegisteredTmpUntil`)으로 묶고, 마감 초과·settle timeout도 FAIL하지 않고 `[tmp] 잔재`·`[settle]` 줄로 기록한다.
 - [M14-3] 방어 수정, 경로 미확정(H1 정황), 수정 이전 4회 중 3회 → 수정 이후 5회 중 0회, 판별 줄은 m14 테스트 주입분만.
+
+## M15
+
+- [M15-close] 타임아웃 경로 grace는 `docs/M15-0-spec.md`에 사양만 기록하고 보류하고, 새 기능 M16(할 일 UI)을 우선 진행한다. 이유: 사양은 확정됐으나 구현·run.ts 연결 테스트가 없어 검증 비용이 먼저다. 영향: M15 구현은 M16 이후 별도 배치에서 재개.
