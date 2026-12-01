@@ -206,7 +206,8 @@ function normalizeReport(raw: string): string {
   return raw
     .replace(/"(runId|sessionId)":\s*"[^"]+"/g, '"$1": "X"')
     .replace(/"at":\s*"[^"]+"/g, '"at": "TIME"')
-    .replace(/"durationMs":\s*\d+/g, '"durationMs": 0');
+    .replace(/"durationMs":\s*\d+/g, '"durationMs": 0')
+    .trim();
 }
 
 describe("M16-1 노드 할 일 기록/API", () => {
@@ -274,15 +275,13 @@ describe("M16-1 노드 할 일 기록/API", () => {
     expect(nodes.find((n) => n.nodeId === "1.1")?.startedAt).toBeUndefined();
   }, 60000);
 
-  it("⑤ report.json 정규화 비교가 같고 API 상태와 results가 일치", async () => {
+  it("⑤ report.json 정규화 비교가 golden과 같고 API 상태와 results가 일치", async () => {
     const app = await mkProcedure("m16-report");
     const a = await app.uiRun({ procedure: "m16-report", params: { who: "x" } });
     expect((await waitStatus(a.runId, "done"))?.status).toBe("done");
-    const b = await app.uiRun({ procedure: "m16-report", params: { who: "x" } });
-    expect((await waitStatus(b.runId, "done"))?.status).toBe("done");
     const rawA = readFileSync(join(pfdir, "runs", a.runId, "report.json"), "utf8");
-    const rawB = readFileSync(join(pfdir, "runs", b.runId, "report.json"), "utf8");
-    expect(normalizeReport(rawA)).toBe(normalizeReport(rawB));
+    const golden = readFileSync(resolve(__dirname, "fixtures/m16-report-golden.json"), "utf8");
+    expect(normalizeReport(rawA)).toBe(normalizeReport(golden));
     const eventsRaw = readFileSync(
       join(pfdir, "runs", "by-procedure", "m16-report", "events.ndjson"),
       "utf8",

@@ -1,0 +1,41 @@
+{
+  "runId": "X",
+  "sessionId": "X",
+  "mode": "live",
+  "at": "TIME",
+  "results": [
+    {
+      "nodeId": "1",
+      "status": "skipped",
+      "failedConstraints": [],
+      "detail": "leaf 아님(split)",
+      "durationMs": 0
+    },
+    {
+      "nodeId": "1.1",
+      "status": "pass",
+      "failedConstraints": [],
+      "durationMs": 0
+    },
+    {
+      "nodeId": "1.2",
+      "status": "pass",
+      "failedConstraints": [],
+      "durationMs": 0
+    }
+  ],
+  "summary": {
+    "pass": 2,
+    "fail": 0,
+    "unverified": 0,
+    "skipped": 1,
+    "blocked": 0,
+    "suspended": 0,
+    "needsReverify": 0
+  },
+  "nodeHashes": {
+    "1": "870ffce24f67f48f",
+    "1.1": "37cf67984794b523",
+    "1.2": "f010c0a0b8b9707e"
+  }
+}
