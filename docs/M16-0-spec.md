@@ -76,6 +76,16 @@ f6276cbc19f1b9f45e79ce99546b43a6371d3956
 - **반려는 취소가 아니다**: 사람이 반려하면 그 할 일을 `fail`로 기록하고 `detail`에 `사람 반려: <text>`를 넣는다. 그 결과 run은 `failed`가 된다. M13의 `cancelled`는 "사용자가 중단" 전용이므로 재사용하지 않는다.
 - 피드백 성격 할 일 전환: UI에서 클릭 한 번으로 `tool ↔ human`을 토글한다. **변경은 실행 시작 때만 받는다**: `POST /api/runs` 본문의 `assigneeOverrides`로 받아 시작 시 `runs/<id>/assignees.json`에 **1회만** 쓴다. 실행 도중에는 바꿀 수 없고, `POST …/nodes/:nodeId/assignee` 라우트는 두지 않는다. "작업에 저장"은 `PUT /api/procedures/:name/assignees`로 별도 파일에 기록한다. 두 값이 충돌하면 시작 시 받은 override가 우선이고 화면에 "이번 실행만" 배지를 표시한다. state.json에는 override를 쓰지 않는다(§3의 경합 회피와 일관).
 
+### M16-2 설계 판정
+
+- **human 판정 위치**: `execNodeInner`의 `need_approval` 게이트(`run.ts:1405-1409`) **앞**에 둔다. human은 도구를 호출하지 않으므로 `approvalHash` 승인 대상에서 면제하고, `sideEffect`·`approvedNodeIds` 게이트를 타지 않는다.
+- **need_human 대기**: 피드백 파일 `runs/<id>/feedback/<nodeId>.json`이 없으면 `detail:"need_human"`으로 suspend하고 `node_wait`의 reason을 `need_human`으로 쓴다. `driveRun`의 `need_generated/need_approval` 분기(app.ts:4539-4554)를 `need_human`까지 확장해 같은 `waitingRuns`/`resumeRunIfWaiting` 골격을 쓴다.
+- **피드백**: 파일이 있으면 `verdict:"pass"` → 그 노드 `pass`(출력 `{verdict,text}`), `verdict:"reject"` → 그 노드 `fail`(`detail:"사람 반려: <text>"`)이고 run은 `failed`. M13의 `cancelled`는 사용자 중단 전용이므로 재사용하지 않는다.
+- **agent 거부**: 담당자가 `agent`인 노드가 있으면 run 시작 시 `bad_request "agent 담당은 아직 지원하지 않음(M16-6)"`. 이름은 저장하되 호출은 M16-6 어댑터가 담당한다.
+- **대기 중 취소**: `markCancelled`(app.ts:4727)가 상태를 `cancelled`로 굳힐 때, 그 할 일에 `node_end{status:"cancelled"}`를 남겨 `node_start`와 짝을 맞춘다.
+- **중복·상한**: 같은 노드 피드백 중복 제출은 `conflict`, 대기 중이 아닌 노드 제출도 `conflict`. 동시 실행 상한 `MAX_CONCURRENT_RUNS=3`은 human 대기 run에도 그대로 적용한다.
+- **저장 검증 재사용**: `validateAssigneeOverrides`(app.ts:3426)를 `PUT /api/procedures/:name/assignees`에서도 그대로 호출한다(노드 존재·agent name 1~64·human 제한). 저장 후 다시 읽어 일치 확인.
+
 ## §3 실시간 기록 (확정)
 
 - **판정 확정**: (a) `log.ndjson`의 `node_start`/`node_end` 줄로 한다. §0③의 `appendRunLog`(`run-log.ts:23-38`)만 재사용하고 state 스키마·원자 쓰기 경로(`run-state.ts:97-100`)는 건드리지 않는다. (b) `state.json`의 `current` 안은 채택하지 않는다 — 실행 중 override까지 state에 쓰면 suspend/취소 기록과 같은 경합 창이 생기기 때문이다.
