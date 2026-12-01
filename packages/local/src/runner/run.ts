@@ -66,6 +66,7 @@ import {
 import { runScript, describeRunError } from "./script-run.js";
 import type { CancelForceReason } from "./script-run.js";
 import { appendRunLog } from "../services/run-log.js";
+import { appendNodeLog, readNodeEvents } from "../services/node-log.js";
 import {
   inferPathRole,
   rewritePaths,
@@ -589,6 +590,23 @@ export async function runSession(opts: RunOptions): Promise<RunReport> {
       }
     }
 
+    // M16-1: execNode를 타지 않은 결과(skipped·blocked·needs_reverify·suspended 후속)도 start/end 짝을 남긴다.
+    {
+      const seen = new Set(readNodeEvents(opts.procforgeDir, runId).map((x) => x.event.nodeId));
+      for (const r of results) {
+        if (seen.has(r.nodeId)) continue;
+        const at = new Date().toISOString();
+        appendNodeLog(opts.procforgeDir, runId, { kind: "node_start", nodeId: r.nodeId, at });
+        appendNodeLog(opts.procforgeDir, runId, {
+          kind: "node_end",
+          nodeId: r.nodeId,
+          status: r.status,
+          at,
+          durationMs: r.durationMs ?? 0,
+        });
+      }
+    }
+
     // M7-close-i: 전체 절차 노드가 pass일 때만 누적 상태를 확정한다.
     // 부분 실행(--node/--changed)·fail·suspended·unverified는 상태를 건드리지 않는다.
     const passedIds = new Set([
@@ -1061,7 +1079,56 @@ export function recordCancelForced(
   if (childPid !== undefined) onChildEnd?.(childPid);
 }
 
+/** M16-1: 노드 시작·종료·대기를 log.ndjson에 남긴다. map/until 반복도 이 래퍼를 타므로 반복 id 단위로 기록된다. */
 async function execNode(
+  opts: RunOptions,
+  params: Record<string, string>,
+  outputs: Map<string, unknown>,
+  pool: ConnectionPool,
+  fsDir: string,
+  n: Node,
+  mode: RunMode,
+  byId: Map<string, Node>,
+  runId: string,
+  selfCarry?: { present: boolean; value: unknown },
+): Promise<NodeResult> {
+  const started = Date.now();
+  const at = new Date().toISOString();
+  appendNodeLog(opts.procforgeDir, runId, { kind: "node_start", nodeId: n.id, at });
+  let r: NodeResult;
+  try {
+    r = await execNodeInner(opts, params, outputs, pool, fsDir, n, mode, byId, runId, selfCarry);
+  } catch (e) {
+    // 취소·타임아웃·grace 강제 종료 등 예외 종료도 짝을 닫는다.
+    appendNodeLog(opts.procforgeDir, runId, {
+      kind: "node_end",
+      nodeId: n.id,
+      status: isCancelReject(e) ? "cancelled" : "fail",
+      at: new Date().toISOString(),
+      durationMs: Date.now() - started,
+    });
+    throw e;
+  }
+  if (r.status === "suspended") {
+    appendNodeLog(opts.procforgeDir, runId, {
+      kind: "node_wait",
+      nodeId: n.id,
+      reason: (r.detail ?? "").startsWith("need_generated:") ? "need_generated" : "need_approval",
+      at: new Date().toISOString(),
+    });
+  } else {
+    appendNodeLog(opts.procforgeDir, runId, {
+      kind: "node_end",
+      nodeId: n.id,
+      status: r.status,
+      at: new Date().toISOString(),
+      durationMs: r.durationMs ?? Date.now() - started,
+    });
+  }
+  return r;
+}
+
+async function execNodeInner(
   opts: RunOptions,
   params: Record<string, string>,
   outputs: Map<string, unknown>,
