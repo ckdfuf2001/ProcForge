@@ -3716,22 +3716,23 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     if (results.length === 0) {
       results = (st.results ?? []).map((r) => ({ nodeId: r.nodeId, status: r.status }));
     }
-    const terminal =
-      st.status === "done" || st.status === "failed" || st.status === "cancelled";
+    const runAlive =
+      [...this.activeRuns.values()].includes(runId) || this.isRunAlive(st.procedure, runId);
     return {
       runId,
       nodes: buildRunNodes({
         events,
         results,
-        runExecuting: !terminal,
+        runAlive,
+        runStatus: this.runStatus(st),
         assignees: this.readRunAssignees(runId, st.procedure),
       }),
     };
   }
 
   /** M16-1: 실행 시작 시 1회 기록한 override가 절차서 저장값보다 우선한다. */
-  private readRunAssignees(runId: string, procedure: string): Record<string, string> {
-    const out: Record<string, string> = {};
+  private readRunAssignees(runId: string, procedure: string): Record<string, { kind: string; name?: string }> {
+    const out: Record<string, { kind: string; name?: string }> = {};
     const files = [
       join(this.procforgeDir, "procedures", procedure, "assignees.json"),
       join(this.procforgeDir, "runs", runId, "assignees.json"),
@@ -3740,10 +3741,15 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       try {
         const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<
           string,
-          { kind?: unknown }
+          { kind?: unknown; name?: unknown }
         >;
         for (const [nodeId, v] of Object.entries(parsed)) {
-          if (v && typeof v.kind === "string") out[nodeId] = v.kind;
+          if (v && typeof v.kind === "string") {
+            out[nodeId] = {
+              kind: v.kind,
+              ...(typeof v.name === "string" ? { name: v.name } : {}),
+            };
+          }
         }
       } catch {
         // 파일 없음·손상은 기본 tool로 간주한다.

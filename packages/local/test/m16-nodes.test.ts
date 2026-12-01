@@ -6,7 +6,7 @@ import { ProcForgeApp } from "../src/app/app.js";
 import { testStack } from "./client-mode.js";
 import { listChildren } from "../src/app/run-control.js";
 import { readRunState } from "../src/services/run-state.js";
-import { readNodeEvents } from "../src/services/node-log.js";
+import { appendNodeLog, readNodeEvents } from "../src/services/node-log.js";
 import { makeTmp } from "@proof/shared/tmp.js";
 import { useTmpCleanup } from "./tmp-hooks.js";
 
@@ -213,6 +213,40 @@ describe("M16-1 노드 할 일 기록/API", () => {
       expect(nodes.find((n) => n.nodeId === r.nodeId)?.status).toBe(r.status);
     }
   }, 60000);
+
+  it("⑦ 프로세스 없는 ready run의 node_start만 있으면 stalled", async () => {
+    const runId = "m16-stall-ready";
+    const runDir = join(pfdir, "runs", runId);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(
+      join(runDir, "state.json"),
+      JSON.stringify({
+        version: 1,
+        runId,
+        sessionId: "s",
+        procedure: "ghost",
+        params: {},
+        pending: [],
+        done: [],
+        supplied: {},
+        approved: [],
+        status: "ready",
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    appendNodeLog(pfdir, runId, {
+      kind: "node_start",
+      nodeId: "1.1",
+      at: new Date().toISOString(),
+    });
+    const app = await mkApp();
+    const nodes = (await app.listRunNodes({ runId })).nodes;
+    expect(nodes.find((n) => n.nodeId === "1.1")).toMatchObject({
+      status: "stalled",
+      stalled: true,
+      reason: "기록 끊김",
+    });
+  }, 30000);
 
   it("⑥ 목록이 최신 순 + limit/before 동작", async () => {
     const app = await mkProcedure("m16-list");

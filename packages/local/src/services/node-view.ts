@@ -1,10 +1,12 @@
 import { compareNodeIds } from "@proof/shared/ids.js";
 import type { NodeLogEvent } from "./node-log.js";
 
+export type AssigneeView = { kind: string; name?: string };
+
 export type RunNodeView = {
   nodeId: string;
   status: string;
-  assignee: string;
+  assignee: AssigneeView;
   startedAt?: string;
   endedAt?: string;
   durationMs?: number;
@@ -20,8 +22,9 @@ export type RunNodeView = {
 export function buildRunNodes(input: {
   events: NodeLogEvent[];
   results: { nodeId: string; status: string; detail?: string }[];
-  runExecuting: boolean;
-  assignees: Record<string, string>;
+  runAlive: boolean;
+  runStatus: string;
+  assignees: Record<string, AssigneeView>;
 }): RunNodeView[] {
   const byNode = new Map<string, RunNodeView>();
   for (const e of input.events) {
@@ -30,7 +33,7 @@ export function buildRunNodes(input: {
       ({
         nodeId: e.nodeId,
         status: "ready",
-        assignee: input.assignees[e.nodeId] ?? "tool",
+        assignee: input.assignees[e.nodeId] ?? { kind: "tool" },
         stalled: false,
       } satisfies RunNodeView);
     if (e.kind === "node_start") {
@@ -56,7 +59,7 @@ export function buildRunNodes(input: {
     byNode.set(r.nodeId, {
       nodeId: r.nodeId,
       status: r.status,
-      assignee: input.assignees[r.nodeId] ?? "tool",
+      assignee: input.assignees[r.nodeId] ?? { kind: "tool" },
       stalled: false,
       ...(r.detail !== undefined ? { detail: r.detail } : {}),
     });
@@ -64,7 +67,8 @@ export function buildRunNodes(input: {
   const out = [...byNode.values()];
   for (const v of out) {
     if (v.stalled || v.endedAt !== undefined || v.reason !== undefined) continue;
-    if (v.startedAt !== undefined && !input.runExecuting) {
+    const terminal = ["done", "failed", "cancelled"].includes(input.runStatus);
+    if (v.startedAt !== undefined && !input.runAlive && !terminal) {
       v.status = "stalled";
       v.stalled = true;
       v.reason = "기록 끊김";
