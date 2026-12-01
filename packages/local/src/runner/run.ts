@@ -2127,7 +2127,7 @@ async function execUntil(
         byId,
         runId,
         carry,
-        { parent: n.id, index: i + 1, total: maxIterations },
+        { parent: n.id, index: i + 1 },
       );
     } catch (e) {
       // M13-1: 취소 reject는 실패가 아니라 중단으로 기록한다.

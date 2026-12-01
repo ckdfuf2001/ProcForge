@@ -90,14 +90,19 @@ export function buildRunNodes(input: {
     );
   }
   const out = [...top.values()];
-  for (const v of out) {
-    if (v.stalled || v.endedAt !== undefined || v.reason !== undefined) continue;
+  const applyStall = (v: RunNodeView): void => {
+    if (v.stalled || v.endedAt !== undefined || v.reason !== undefined) {
+      for (const child of v.iterations ?? []) applyStall(child);
+      return;
+    }
     const terminal = ["done", "failed", "cancelled"].includes(input.runStatus);
     if (v.startedAt !== undefined && !input.runAlive && !terminal) {
       v.status = "stalled";
       v.stalled = true;
       v.reason = "기록 끊김";
     }
-  }
+    for (const child of v.iterations ?? []) applyStall(child);
+  };
+  for (const v of out) applyStall(v);
   return out.sort((a, b) => compareNodeIds(a.nodeId, b.nodeId));
 }

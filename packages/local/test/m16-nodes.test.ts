@@ -69,7 +69,7 @@ function mkSlowProc(pfdir: string, name: string): void {
   );
 }
 
-async function buildMapProcedure(app: ProcForgeApp) {
+async function buildMapProcedure(app: ProcForgeApp, name = "m16-map") {
   const client = app.core;
   const started = await client.pfStart({
     request: "map",
@@ -147,13 +147,16 @@ async function buildMapProcedure(app: ProcForgeApp) {
     tool,
     argSpecs: templateSpecs,
   });
-  await app.finalize({ sessionId: sid, name: "m16-map" });
+  await app.finalize({ sessionId: sid, name });
 }
 
-async function expectBadRequest(p: Promise<unknown>): Promise<void> {
+async function expectBadRequest(
+  p: Promise<unknown>,
+  app?: ProcForgeApp,
+): Promise<void> {
+  let started: { runId?: string } | undefined;
   try {
-    await p;
-    throw new Error("expected bad_request");
+    started = (await p) as { runId?: string } | undefined;
   } catch (e) {
     if (
       (e as { code?: unknown }).code === "bad_request" ||
@@ -163,6 +166,15 @@ async function expectBadRequest(p: Promise<unknown>): Promise<void> {
     }
     throw e;
   }
+  if (app && started?.runId) {
+    await app.uiRunCancel({ runId: started.runId });
+    for (let i = 0; i < 200; i++) {
+      const st = readRunState(pfdir, started.runId);
+      if (st && ["done", "failed", "cancelled"].includes(st.status)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  throw new Error("expected bad_request but run started");
 }
 
 async function mkApp() {
@@ -333,34 +345,19 @@ describe("M16-1 노드 할 일 기록/API", () => {
       kind: "agent",
       name: "reviewer",
     });
-    await expectBadRequest(
-      app.uiRun({
-        procedure: "m16-map",
-        params: {},
-        assigneeOverrides: { "1.2.1": { kind: "tool" } },
-      }),
-    );
-    await expectBadRequest(
-      app.uiRun({
-        procedure: "m16-map",
-        params: {},
-        assigneeOverrides: { "1.1": { kind: "agent" } },
-      }),
-    );
-    await expectBadRequest(
-      app.uiRun({
-        procedure: "m16-map",
-        params: {},
-        assigneeOverrides: { "1.1": { kind: "human" } },
-      }),
-    );
-    await expectBadRequest(
-      app.uiRun({
-        procedure: "m16-map",
-        params: {},
-        assigneeOverrides: { "1.2": { kind: "human" } },
-      }),
-    );
+    const badCases = [
+      { name: "m16-bad-id", overrides: { "1.2.1": { kind: "tool" } } },
+      { name: "m16-bad-agent", overrides: { "1.1": { kind: "agent" } } },
+      { name: "m16-bad-human-ref", overrides: { "1.1": { kind: "human" } } },
+      { name: "m16-bad-human-map", overrides: { "1.2": { kind: "human" } } },
+    ];
+    for (const c of badCases) {
+      await buildMapProcedure(app, c.name);
+      await expectBadRequest(
+        app.uiRun({ procedure: c.name, params: {}, assigneeOverrides: c.overrides }),
+        app,
+      );
+    }
   }, 120000);
 
   it("⑩ HTTP POST /api/runs 경유로 override가 기록됨", async () => {
@@ -390,6 +387,43 @@ describe("M16-1 노드 할 일 기록/API", () => {
       await srv.close();
     }
   }, 120000);
+
+  it("⑪ 끊긴 run의 반복 하나 → stalled(기록 끊김)", async () => {
+    const runId = "m16-stall-iter";
+    const runDir = join(pfdir, "runs", runId);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(
+      join(runDir, "state.json"),
+      JSON.stringify({
+        version: 1,
+        runId,
+        sessionId: "s",
+        procedure: "ghost",
+        params: {},
+        pending: [],
+        done: [],
+        supplied: {},
+        approved: [],
+        status: "ready",
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    appendNodeLog(pfdir, runId, {
+      kind: "node_start",
+      nodeId: "1.2.1",
+      at: new Date().toISOString(),
+      iteration: { parent: "1.2", index: 1, total: 3 },
+    });
+    const app = await mkApp();
+    const nodes = (await app.listRunNodes({ runId })).nodes;
+    expect(nodes.some((n) => n.nodeId === "1.2.1")).toBe(false);
+    expect(nodes.find((n) => n.nodeId === "1.2")?.iterations?.[0]).toMatchObject({
+      nodeId: "1.2.1",
+      status: "stalled",
+      stalled: true,
+      reason: "기록 끊김",
+    });
+  }, 30000);
 
   it("⑧ map 3항목: 최상위에 반복 id 없음, 부모 iterations 길이 3, 상태 일치", async () => {
     const app = await mkApp();
