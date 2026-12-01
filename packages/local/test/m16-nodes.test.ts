@@ -296,7 +296,7 @@ describe("M16-1 노드 할 일 기록/API", () => {
     const a = await app.uiRun({ procedure: "m16-report", params: { who: "x" } });
     expect((await waitStatus(a.runId, "done"))?.status).toBe("done");
     const rawA = readFileSync(join(pfdir, "runs", a.runId, "report.json"), "utf8");
-    const golden = readFileSync(resolve(__dirname, "fixtures/m16-report-golden.json"), "utf8");
+    const golden = readFileSync(resolve(__dirname, "fixtures/m16-report-golden.json"), "utf8").replace(/\r\n/g, "\n");
     expect(normalizeReport(rawA)).toBe(normalizeReport(golden));
     const eventsRaw = readFileSync(
       join(pfdir, "runs", "by-procedure", "m16-report", "events.ndjson"),
