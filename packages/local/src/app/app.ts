@@ -3422,6 +3422,44 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
    * lane.started를 기록하고 drive를 띄운다 — drive가 세션 락을 잡기 전에
    * 알림을 끝내야 경합으로 drive가 죽지 않는다 (M10-4).
    */
+  /** M16-1-fix: 시작 시 받은 담당자 override를 절차서에 대해 검증한다. */
+  private validateAssigneeOverrides(
+    overrides: unknown,
+    nodes: {
+      id: string;
+      kind?: string;
+      dependsOn?: string[];
+      args?: Record<string, unknown>;
+    }[],
+  ): void {
+    if (overrides === undefined) return;
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const referenced = new Set<string>();
+    for (const n of nodes) {
+      for (const d of n.dependsOn ?? []) referenced.add(d);
+      for (const id of varRefNodeIds(n.args)) referenced.add(id);
+    }
+    for (const [nodeId, v] of Object.entries(overrides as Record<string, { kind?: unknown; name?: unknown }>)) {
+      const node = byId.get(nodeId);
+      if (!node) {
+        throw pfError("bad_request", `assigneeOverrides 노드가 절차서에 없다(반복 id 불가): ${nodeId}`);
+      }
+      if (v?.kind === "agent") {
+        if (typeof v.name !== "string" || v.name.length < 1 || v.name.length > 64) {
+          throw pfError("bad_request", `agent 담당자는 name(1~64자) 필수: ${nodeId}`);
+        }
+      }
+      if (v?.kind === "human") {
+        if (node.kind === "map" || node.kind === "until") {
+          throw pfError("bad_request", `human 담당자는 map/until 노드에 지정할 수 없다: ${nodeId}`);
+        }
+        if (referenced.has(nodeId)) {
+          throw pfError("bad_request", `human 담당자는 다른 노드가 참조하는 노드에 지정할 수 없다: ${nodeId}`);
+        }
+      }
+    }
+  }
+
   private async prepareRun(
     procedureArg: unknown,
     paramsArg: unknown,
@@ -3463,15 +3501,20 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       throw pfError("bad_request", "procedure 이름이 올바르지 않습니다.");
     }
     // 등록 여부 + 선언 param 확인 (loadProcedureDoc이 없는 이름을 throw)
-    let doc: { name: string; params?: Record<string, unknown> };
+    let doc: {
+      name: string;
+      params?: Record<string, unknown>;
+      nodes: { id: string; kind?: string; dependsOn?: string[]; args?: Record<string, unknown> }[];
+    };
     let dir: string;
     try {
       const loaded = loadProcedureDoc(this.procforgeDir, ref);
-      doc = loaded.doc as { name: string; params?: Record<string, unknown> };
+      doc = loaded.doc as typeof doc;
       dir = loaded.dir;
     } catch (e) {
       throw pfError("bad_request", `등록되지 않은 절차서입니다: ${ref}`);
     }
+    this.validateAssigneeOverrides(overrides, doc.nodes);
     const params = (paramsArg ?? {}) as Record<string, string>;
     const declared = new Set(Object.keys(doc.params ?? {}));
     const unknownParams = Object.keys(params).filter((k) => !declared.has(k));
@@ -3802,12 +3845,12 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       if (input.procedure && st.procedure !== input.procedure) continue;
       let startedAt = st.updatedAt;
       try {
-        const rep = JSON.parse(
-          readFileSync(join(runsDir, name, "report.json"), "utf8"),
-        ) as { at?: string };
-        if (typeof rep.at === "string") startedAt = rep.at;
+        const started = readRunLog(this.procforgeDir, name).find((e) =>
+          e.message.includes("phase:started"),
+        );
+        if (started) startedAt = started.at;
       } catch {
-        // report 없으면 state 시각을 쓴다.
+        // 로그가 없으면 state 시각을 쓴다.
       }
       rows.push({
         runId: st.runId,
@@ -3820,9 +3863,14 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       });
     }
     rows.sort((a, b) =>
-      a.updatedAt === b.updatedAt ? b.runId.localeCompare(a.runId) : b.updatedAt.localeCompare(a.updatedAt),
+      a.startedAt === b.startedAt ? b.runId.localeCompare(a.runId) : b.startedAt.localeCompare(a.startedAt),
     );
-    const from = input.before ? rows.findIndex((r) => r.runId === input.before) + 1 : 0;
+    let from = 0;
+    if (input.before) {
+      const idx = rows.findIndex((r) => r.runId === input.before);
+      if (idx < 0) throw pfError("bad_request", `before에 해당하는 run이 없다: ${input.before}`);
+      from = idx + 1;
+    }
     return {
       runs: rows.slice(from, from + limit).map(({ updatedAt: _updatedAt, ...row }) => row),
     };

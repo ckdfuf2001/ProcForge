@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProcForgeApp } from "../src/app/app.js";
+import { createUiServer } from "../src/app/ui-server.js";
 import { testStack } from "./client-mode.js";
 import { listChildren } from "../src/app/run-control.js";
 import { readRunState } from "../src/services/run-state.js";
@@ -147,6 +148,21 @@ async function buildMapProcedure(app: ProcForgeApp) {
     argSpecs: templateSpecs,
   });
   await app.finalize({ sessionId: sid, name: "m16-map" });
+}
+
+async function expectBadRequest(p: Promise<unknown>): Promise<void> {
+  try {
+    await p;
+    throw new Error("expected bad_request");
+  } catch (e) {
+    if (
+      (e as { code?: unknown }).code === "bad_request" ||
+      /bad_request/.test(String(e))
+    ) {
+      return;
+    }
+    throw e;
+  }
 }
 
 async function mkApp() {
@@ -294,6 +310,87 @@ describe("M16-1 노드 할 일 기록/API", () => {
     }
   }, 60000);
 
+  it("⑨ override 기록·절차서 값보다 우선·잘못된 id/agent name/human 제한은 bad_request", async () => {
+    const app = await mkApp();
+    await buildMapProcedure(app);
+    writeFileSync(
+      join(pfdir, "procedures", "m16-map", "assignees.json"),
+      JSON.stringify({ "1.1": { kind: "tool" } }),
+      "utf8",
+    );
+    const run = await app.uiRun({
+      procedure: "m16-map",
+      params: {},
+      assigneeOverrides: { "1.1": { kind: "agent", name: "reviewer" } },
+    });
+    expect((await waitStatus(run.runId, "done"))?.status).toBe("done");
+    const recorded = JSON.parse(
+      readFileSync(join(pfdir, "runs", run.runId, "assignees.json"), "utf8"),
+    ) as Record<string, { kind: string; name?: string }>;
+    expect(recorded["1.1"]).toEqual({ kind: "agent", name: "reviewer" });
+    const nodes = (await app.listRunNodes({ runId: run.runId })).nodes;
+    expect(nodes.find((n) => n.nodeId === "1.1")?.assignee).toEqual({
+      kind: "agent",
+      name: "reviewer",
+    });
+    await expectBadRequest(
+      app.uiRun({
+        procedure: "m16-map",
+        params: {},
+        assigneeOverrides: { "1.2.1": { kind: "tool" } },
+      }),
+    );
+    await expectBadRequest(
+      app.uiRun({
+        procedure: "m16-map",
+        params: {},
+        assigneeOverrides: { "1.1": { kind: "agent" } },
+      }),
+    );
+    await expectBadRequest(
+      app.uiRun({
+        procedure: "m16-map",
+        params: {},
+        assigneeOverrides: { "1.1": { kind: "human" } },
+      }),
+    );
+    await expectBadRequest(
+      app.uiRun({
+        procedure: "m16-map",
+        params: {},
+        assigneeOverrides: { "1.2": { kind: "human" } },
+      }),
+    );
+  }, 120000);
+
+  it("⑩ HTTP POST /api/runs 경유로 override가 기록됨", async () => {
+    const app = await mkApp();
+    await buildMapProcedure(app);
+    const srv = await createUiServer({ app });
+    try {
+      const res = await fetch(`${srv.url}/api/runs`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-procforge-token": srv.token,
+        },
+        body: JSON.stringify({
+          procedure: "m16-map",
+          params: {},
+          assigneeOverrides: { "1.1": { kind: "agent", name: "http-agent" } },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const started = (await res.json()) as { runId: string };
+      const recorded = JSON.parse(
+        readFileSync(join(pfdir, "runs", started.runId, "assignees.json"), "utf8"),
+      ) as Record<string, { kind: string }>;
+      expect(recorded["1.1"]).toEqual({ kind: "agent", name: "http-agent" });
+    } finally {
+      await srv.close();
+    }
+  }, 120000);
+
   it("⑧ map 3항목: 최상위에 반복 id 없음, 부모 iterations 길이 3, 상태 일치", async () => {
     const app = await mkApp();
     await buildMapProcedure(app);
@@ -361,5 +458,6 @@ describe("M16-1 노드 할 일 기록/API", () => {
     });
     expect(second.runs.map((r) => r.runId)).toEqual([ids[1], ids[0]]);
     await expect(app.listRuns({ limit: 201 })).rejects.toThrow(/limit/);
+    await expectBadRequest(app.listRuns({ before: "no-such-run-id" }));
   }, 60000);
 });
