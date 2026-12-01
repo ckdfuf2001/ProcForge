@@ -1,5 +1,5 @@
 import { compareNodeIds } from "@proof/shared/ids.js";
-import type { NodeLogEvent } from "./node-log.js";
+import type { NodeIteration, NodeLogEvent } from "./node-log.js";
 
 export type AssigneeView = { kind: string; name?: string };
 
@@ -13,6 +13,8 @@ export type RunNodeView = {
   detail?: string;
   stalled: boolean;
   reason?: string;
+  iteration?: NodeIteration;
+  iterations?: RunNodeView[];
 };
 
 /**
@@ -52,6 +54,7 @@ export function buildRunNodes(input: {
       cur.reason = e.reason;
       cur.stalled = false;
     }
+    if (e.iteration !== undefined) cur.iteration = e.iteration;
     byNode.set(e.nodeId, cur);
   }
   for (const r of input.results) {
@@ -64,7 +67,29 @@ export function buildRunNodes(input: {
       ...(r.detail !== undefined ? { detail: r.detail } : {}),
     });
   }
-  const out = [...byNode.values()];
+  // 반복 노드는 최상위에서 빼고 부모의 iterations[]로 묶는다 (nodeId 형식은 그대로).
+  const top = new Map<string, RunNodeView>();
+  for (const v of byNode.values()) {
+    if (v.iteration === undefined) {
+      top.set(v.nodeId, v);
+      continue;
+    }
+    const parentId = v.iteration.parent;
+    let parent = top.get(parentId);
+    if (!parent) {
+      parent = {
+        nodeId: parentId,
+        status: byNode.get(parentId)?.status ?? "ready",
+        assignee: input.assignees[parentId] ?? { kind: "tool" },
+        stalled: false,
+      };
+      top.set(parentId, parent);
+    }
+    parent.iterations = [...(parent.iterations ?? []), v].sort(
+      (a, b) => (a.iteration?.index ?? 0) - (b.iteration?.index ?? 0),
+    );
+  }
+  const out = [...top.values()];
   for (const v of out) {
     if (v.stalled || v.endedAt !== undefined || v.reason !== undefined) continue;
     const terminal = ["done", "failed", "cancelled"].includes(input.runStatus);

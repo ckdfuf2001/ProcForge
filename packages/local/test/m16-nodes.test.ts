@@ -68,6 +68,87 @@ function mkSlowProc(pfdir: string, name: string): void {
   );
 }
 
+async function buildMapProcedure(app: ProcForgeApp) {
+  const client = app.core;
+  const started = await client.pfStart({
+    request: "map",
+    params: {},
+    toolCatalog: ECHO_CAT as never,
+  });
+  const sid = started.session.id;
+  const items = [
+    { id: "a", v: 10 },
+    { id: "b", v: 11 },
+    { id: "c", v: 12 },
+  ];
+  const tool = { server: "fake-ppt", name: "echo" };
+  await client.pfResolve({
+    sessionId: sid,
+    nodeId: "1",
+    decision: "split",
+    children: [{ goal: "목록" }, { goal: "항목 처리", dependsOn: ["1.1"] }],
+  });
+  await client.pfReport({
+    sessionId: sid,
+    nodeId: "1.1",
+    tool,
+    args: { snapshot: { items } },
+    resultSummary: "3 items",
+    resultJson: { snapshot: { items } },
+    selfVerdict: "pass",
+    selfReason: "ok",
+  });
+  await client.pfResolve({
+    sessionId: sid,
+    nodeId: "1.1",
+    decision: "leaf",
+    tool,
+    argSpecs: { snapshot: { kind: "fixed", value: { items } } } as never,
+  });
+  const templateSpecs = {
+    snapshot: { kind: "var", ref: "${item}" },
+    title: { kind: "var", ref: "${item.id}" },
+  } as never;
+  const probe = items.slice(0, 2).map((it) => ({ item: it, v: it.v }));
+  const reportMap = () =>
+    client.pfReport({
+      sessionId: sid,
+      nodeId: "1.2",
+      tool,
+      args: { snapshot: items[0], title: items[0].id },
+      resultSummary: "map probe",
+      resultJson: probe,
+      selfVerdict: "pass",
+      selfReason: "ok",
+    });
+  await reportMap();
+  await client.pfEditNode({
+    sessionId: sid,
+    nodeId: "1.2",
+    addConstraints: [{ id: "c-n", kind: "count", spec: { min: 1 }, source: "human" }],
+    map: {
+      over: "$1.1.output.snapshot.items",
+      as: "item",
+      maxItems: 10,
+      policy: { kind: "all" },
+      template: {
+        tool,
+        args: templateSpecs,
+        constraints: [{ id: "c-v", kind: "numeric_match", spec: { path: "snapshot.v", min: 0 }, source: "human" }],
+      },
+    } as never,
+  });
+  await reportMap();
+  await client.pfResolve({
+    sessionId: sid,
+    nodeId: "1.2",
+    decision: "leaf",
+    tool,
+    argSpecs: templateSpecs,
+  });
+  await app.finalize({ sessionId: sid, name: "m16-map" });
+}
+
 async function mkApp() {
   const { client } = testStack(pfdir);
   return new ProcForgeApp({ core: client, procforgeDir: pfdir, projectRoot: root });
@@ -213,6 +294,22 @@ describe("M16-1 노드 할 일 기록/API", () => {
       expect(nodes.find((n) => n.nodeId === r.nodeId)?.status).toBe(r.status);
     }
   }, 60000);
+
+  it("⑧ map 3항목: 최상위에 반복 id 없음, 부모 iterations 길이 3, 상태 일치", async () => {
+    const app = await mkApp();
+    await buildMapProcedure(app);
+    const run = await app.uiRun({ procedure: "m16-map", params: {} });
+    expect((await waitStatus(run.runId, "done"))?.status).toBe("done");
+    const nodes = (await app.listRunNodes({ runId: run.runId })).nodes;
+    expect(nodes.some((n) => /^1\.2\.\d+$/.test(n.nodeId))).toBe(false);
+    const parent = nodes.find((n) => n.nodeId === "1.2");
+    expect(parent?.iterations).toHaveLength(3);
+    expect(parent?.iterations?.map((i) => i.status)).toEqual(["pass", "pass", "pass"]);
+    expect(parent?.status).toBe("pass");
+    expect(
+      readNodeEvents(pfdir, run.runId).filter((x) => x.event.iteration !== undefined).length,
+    ).toBeGreaterThan(0);
+  }, 120000);
 
   it("⑦ 프로세스 없는 ready run의 node_start만 있으면 stalled", async () => {
     const runId = "m16-stall-ready";

@@ -5,16 +5,20 @@ import { appendRunLog, readRunLog, type RunLogEntry } from "./run-log.js";
 // message 앞에 기계 판독 접두를 붙인 JSON으로 이벤트를 담는다.
 export const NODE_EVENT_PREFIX = "node_event ";
 
+export type NodeIteration = { parent: string; index: number; total?: number };
+
+type WithIteration<T> = T & { iteration?: NodeIteration };
+
 export type NodeLogEvent =
-  | { kind: "node_start"; nodeId: string; at: string }
-  | {
+  | WithIteration<{ kind: "node_start"; nodeId: string; at: string }>
+  | WithIteration<{
       kind: "node_end";
       nodeId: string;
       status: string;
       at: string;
       durationMs: number;
-    }
-  | { kind: "node_wait"; nodeId: string; reason: string; at: string };
+    }>
+  | WithIteration<{ kind: "node_wait"; nodeId: string; reason: string; at: string }>;
 
 export function appendNodeLog(
   procforgeDir: string,

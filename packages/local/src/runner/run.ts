@@ -66,7 +66,7 @@ import {
 import { runScript, describeRunError } from "./script-run.js";
 import type { CancelForceReason } from "./script-run.js";
 import { appendRunLog } from "../services/run-log.js";
-import { appendNodeLog, readNodeEvents } from "../services/node-log.js";
+import { appendNodeLog, readNodeEvents, type NodeIteration } from "../services/node-log.js";
 import {
   inferPathRole,
   rewritePaths,
@@ -1091,10 +1091,16 @@ async function execNode(
   byId: Map<string, Node>,
   runId: string,
   selfCarry?: { present: boolean; value: unknown },
+  iteration?: NodeIteration,
 ): Promise<NodeResult> {
   const started = Date.now();
   const at = new Date().toISOString();
-  appendNodeLog(opts.procforgeDir, runId, { kind: "node_start", nodeId: n.id, at });
+  appendNodeLog(opts.procforgeDir, runId, {
+    kind: "node_start",
+    nodeId: n.id,
+    at,
+    ...(iteration !== undefined ? { iteration } : {}),
+  });
   let r: NodeResult;
   try {
     r = await execNodeInner(opts, params, outputs, pool, fsDir, n, mode, byId, runId, selfCarry);
@@ -1106,6 +1112,7 @@ async function execNode(
       status: isCancelReject(e) ? "cancelled" : "fail",
       at: new Date().toISOString(),
       durationMs: Date.now() - started,
+      ...(iteration !== undefined ? { iteration } : {}),
     });
     throw e;
   }
@@ -1115,6 +1122,7 @@ async function execNode(
       nodeId: n.id,
       reason: (r.detail ?? "").startsWith("need_generated:") ? "need_generated" : "need_approval",
       at: new Date().toISOString(),
+      ...(iteration !== undefined ? { iteration } : {}),
     });
   } else {
     appendNodeLog(opts.procforgeDir, runId, {
@@ -1123,6 +1131,7 @@ async function execNode(
       status: r.status,
       at: new Date().toISOString(),
       durationMs: r.durationMs ?? Date.now() - started,
+      ...(iteration !== undefined ? { iteration } : {}),
     });
   }
   return r;
@@ -1828,6 +1837,8 @@ async function execMap(
         mode,
         byId,
         runId,
+        undefined,
+        { parent: n.id, index: i + 1, total: items.length },
       );
     } catch (e) {
       // M13-1: 취소 reject는 실패가 아니라 중단으로 기록한다.
@@ -2116,6 +2127,7 @@ async function execUntil(
         byId,
         runId,
         carry,
+        { parent: n.id, index: i + 1, total: maxIterations },
       );
     } catch (e) {
       // M13-1: 취소 reject는 실패가 아니라 중단으로 기록한다.
