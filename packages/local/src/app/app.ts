@@ -92,6 +92,8 @@ import {
   registerChild,
   unregisterChild,
 } from "./run-control.js";
+import { readNodeEvents } from "../services/node-log.js";
+import { buildRunNodes, type RunNodeView } from "../services/node-view.js";
 import { unifiedDiff } from "../services/diff.js";
 import {
   readSandboxed,
@@ -3401,6 +3403,8 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
   async uiRun(input: {
     procedure: string;
     params?: Record<string, string>;
+    /** M16-1: 이번 실행만 적용할 담당자. 시작 시 1회만 기록하고 실행 중에는 바꾸지 않는다. */
+    assigneeOverrides?: Record<string, { kind: string; name?: string }>;
   }): Promise<{
     runId: string;
     sessionId: string;
@@ -3427,12 +3431,27 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     docName: string;
   }> {
     // M7-5-d: **화이트리스트**. denylist 는 키가 늘 때마다 구멍이 된다.
-    const allowed = new Set(["procedure", "params"]);
+    const allowed = new Set(["procedure", "params", "assigneeOverrides"]);
     const extra = Object.keys((rawInput ?? {}) as Record<string, unknown>).filter(
       (k) => !allowed.has(k),
     );
     if (extra.length > 0) {
       throw pfError("bad_request", `지정할 수 없는 키: ${extra.join(",")} (M7-5-d).`);
+    }
+    const overrides = (rawInput as { assigneeOverrides?: unknown } | null)?.assigneeOverrides;
+    if (overrides !== undefined) {
+      if (typeof overrides !== "object" || overrides === null || Array.isArray(overrides)) {
+        throw pfError("bad_request", "assigneeOverrides는 객체여야 합니다.");
+      }
+      for (const [nodeId, v] of Object.entries(overrides as Record<string, unknown>)) {
+        if (!/^[a-z0-9][a-z0-9-.]{0,63}$/.test(nodeId)) {
+          throw pfError("bad_request", `assigneeOverrides 노드 id가 올바르지 않습니다: ${nodeId}`);
+        }
+        const kind = (v as { kind?: unknown } | null)?.kind;
+        if (kind !== "tool" && kind !== "agent" && kind !== "human") {
+          throw pfError("bad_request", `assigneeOverrides kind은 tool|agent|human 이어야 합니다: ${nodeId}`);
+        }
+      }
     }
     for (const [k, v] of Object.entries((paramsArg ?? {}) as Record<string, unknown>)) {
       if (typeof v !== "string") {
@@ -3503,6 +3522,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       this.startingRuns.delete(doc.name);
     }
     this.activeRuns.set(doc.name, started.runId);
+    if (overrides !== undefined) {
+      const runDir = join(this.procforgeDir, "runs", started.runId);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "assignees.json"), JSON.stringify(overrides, null, 2));
+    }
     appendRunLog(this.procforgeDir, started.runId, {
       level: "info",
       // M10-3-events: run.phase 기계 판독 마커 (기존 문구 유지 + 접미).
@@ -3669,6 +3693,133 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       return { runId: st?.runId ?? null };
     }
     return { runId: null };
+  }
+
+  /** M16-1: 할 일별 현재 상태. log의 node_* 줄이 기준이고, 없으면 report.json results로 대신한다. */
+  async listRunNodes(input: { runId: string }): Promise<{
+    runId: string;
+    nodes: RunNodeView[];
+  }> {
+    const runId = String(input.runId ?? "");
+    const st = readRunState(this.procforgeDir, runId);
+    if (!st) throw pfError("not_found", `run ${runId} not found`);
+    const events = readNodeEvents(this.procforgeDir, runId).map((x) => x.event);
+    let results: { nodeId: string; status: string; detail?: string }[] = [];
+    try {
+      const raw = JSON.parse(
+        readFileSync(join(this.procforgeDir, "runs", runId, "report.json"), "utf8"),
+      ) as { results?: { nodeId: string; status: string; detail?: string }[] };
+      if (Array.isArray(raw.results)) results = raw.results;
+    } catch {
+      // M16 이전 run처럼 report가 없으면 state.results를 쓴다.
+    }
+    if (results.length === 0) {
+      results = (st.results ?? []).map((r) => ({ nodeId: r.nodeId, status: r.status }));
+    }
+    const terminal =
+      st.status === "done" || st.status === "failed" || st.status === "cancelled";
+    return {
+      runId,
+      nodes: buildRunNodes({
+        events,
+        results,
+        runExecuting: !terminal,
+        assignees: this.readRunAssignees(runId, st.procedure),
+      }),
+    };
+  }
+
+  /** M16-1: 실행 시작 시 1회 기록한 override가 절차서 저장값보다 우선한다. */
+  private readRunAssignees(runId: string, procedure: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const files = [
+      join(this.procforgeDir, "procedures", procedure, "assignees.json"),
+      join(this.procforgeDir, "runs", runId, "assignees.json"),
+    ];
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<
+          string,
+          { kind?: unknown }
+        >;
+        for (const [nodeId, v] of Object.entries(parsed)) {
+          if (v && typeof v.kind === "string") out[nodeId] = v.kind;
+        }
+      } catch {
+        // 파일 없음·손상은 기본 tool로 간주한다.
+      }
+    }
+    return out;
+  }
+
+  /** M16-1: 이력 탭용 run 목록 (최신 순, limit 1~200, before 커서). */
+  async listRuns(input: {
+    procedure?: string;
+    limit?: number;
+    before?: string;
+  }): Promise<{
+    runs: {
+      runId: string;
+      procedure: string;
+      status: string;
+      startedAt: string;
+      endedAt: string;
+      summary?: RunState["summary"];
+    }[];
+  }> {
+    const limit = input.limit === undefined ? 50 : Number(input.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw pfError("bad_request", "limit은 1~200 정수");
+    }
+    const runsDir = join(this.procforgeDir, "runs");
+    let names: string[];
+    try {
+      names = readdirSync(runsDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name);
+    } catch {
+      return { runs: [] };
+    }
+    type Row = {
+      runId: string;
+      procedure: string;
+      status: string;
+      startedAt: string;
+      endedAt: string;
+      summary?: RunState["summary"];
+      updatedAt: string;
+    };
+    const rows: Row[] = [];
+    for (const name of names) {
+      const st = readRunState(this.procforgeDir, name);
+      if (!st) continue;
+      if (input.procedure && st.procedure !== input.procedure) continue;
+      let startedAt = st.updatedAt;
+      try {
+        const rep = JSON.parse(
+          readFileSync(join(runsDir, name, "report.json"), "utf8"),
+        ) as { at?: string };
+        if (typeof rep.at === "string") startedAt = rep.at;
+      } catch {
+        // report 없으면 state 시각을 쓴다.
+      }
+      rows.push({
+        runId: st.runId,
+        procedure: st.procedure,
+        status: this.runStatus(st),
+        startedAt,
+        endedAt: st.updatedAt,
+        ...(st.summary !== undefined ? { summary: st.summary } : {}),
+        updatedAt: st.updatedAt,
+      });
+    }
+    rows.sort((a, b) =>
+      a.updatedAt === b.updatedAt ? b.runId.localeCompare(a.runId) : b.updatedAt.localeCompare(a.updatedAt),
+    );
+    const from = input.before ? rows.findIndex((r) => r.runId === input.before) + 1 : 0;
+    return {
+      runs: rows.slice(from, from + limit).map(({ updatedAt: _updatedAt, ...row }) => row),
+    };
   }
 
   /**

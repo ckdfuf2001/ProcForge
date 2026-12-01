@@ -43,6 +43,8 @@ export type UiApp = Pick<
   | "listProcedures"
   | "listProcedureProgress"
   | "listActiveRuns"
+  | "listRuns"
+  | "listRunNodes"
   | "uiApprovalInfo"
   | "uiApprove"
   | "uiRunApprove"
@@ -462,6 +464,31 @@ export async function createUiServer(opts: {
           send(res, await opts.app.listActiveRuns());
           return;
         }
+        // M16-1: 과거 run 목록 (이력 탭). limit 기본 50·상한 200, before 커서.
+        if (req.method === "GET" && url.pathname === "/api/runs") {
+          const limRaw = url.searchParams.get("limit");
+          let limit: number | undefined;
+          if (limRaw !== null) {
+            limit = Number(limRaw);
+            if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+              err(res, 400, "limit은 1~200 정수");
+              return;
+            }
+          }
+          send(
+            res,
+            await opts.app.listRuns({
+              ...(url.searchParams.get("procedure") !== null
+                ? { procedure: url.searchParams.get("procedure") as string }
+                : {}),
+              ...(limit !== undefined ? { limit } : {}),
+              ...(url.searchParams.get("before") !== null
+                ? { before: url.searchParams.get("before") as string }
+                : {}),
+            }),
+          );
+          return;
+        }
         if (req.method === "GET" && url.pathname === "/api/procedures/similar") {
           const q = url.searchParams.get("query") ?? undefined;
           const limRaw = url.searchParams.get("limit");
@@ -509,6 +536,15 @@ export async function createUiServer(opts: {
           send(
             res,
             await opts.app.uiRunInfo({ runId: pathId(mRunInfo[1], "runId") }),
+          );
+          return;
+        }
+        // M16-1: 노드 할 일 상태 (log.ndjson 기준, M16 이전 run은 report.json 대체).
+        const mRunNodes = /^\/api\/runs\/([^/]+)\/nodes$/.exec(url.pathname);
+        if (req.method === "GET" && mRunNodes) {
+          send(
+            res,
+            await opts.app.listRunNodes({ runId: pathId(mRunNodes[1], "runId") }),
           );
           return;
         }
