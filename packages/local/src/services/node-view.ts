@@ -58,7 +58,11 @@ export function buildRunNodes(input: {
     byNode.set(e.nodeId, cur);
   }
   for (const r of input.results) {
-    if (byNode.has(r.nodeId)) continue;
+    const existing = byNode.get(r.nodeId);
+    if (existing) {
+      if (r.detail !== undefined) existing.detail = r.detail;
+      continue;
+    }
     byNode.set(r.nodeId, {
       nodeId: r.nodeId,
       status: r.status,
