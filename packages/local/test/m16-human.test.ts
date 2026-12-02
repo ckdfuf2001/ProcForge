@@ -41,7 +41,7 @@ async function mkApp() {
   return new ProcForgeApp({ core: client, procforgeDir: pfdir, projectRoot: root });
 }
 
-async function mkProcedure(app: ProcForgeApp, name: string) {
+async function mkProcedure(app: ProcForgeApp, name: string, external = false) {
   const started = await app.core.pfStart({
     request: "human",
     toolCatalog: CAT as never,
@@ -71,6 +71,7 @@ async function mkProcedure(app: ProcForgeApp, name: string) {
       decision: "leaf",
       tool: { server: "human-count", name: "echo" },
       argSpecs: { note: { kind: "fixed", value: "hi" } } as never,
+      ...(external ? { sideEffect: "external" as const } : {}),
     });
   }
   await app.finalize({ sessionId: sid, name });
@@ -248,5 +249,91 @@ describe("M16-2 human 할 일", () => {
     } finally {
       await srv.close();
     }
+  }, 60000);
+
+  it("⑨ 대기 중 PUT 저장은 실행 스냅샷에 영향 없음(1.2 tool 호출 1회)", async () => {
+    const app = await mkApp();
+    await mkProcedure(app, "m16-snapshot");
+    await app.saveAssignees({
+      procedure: "m16-snapshot",
+      assignees: { "1.1": { kind: "human" }, "1.2": { kind: "tool" } },
+    });
+    const run = await app.uiRun({ procedure: "m16-snapshot", params: {} });
+    expect((await waitStatus(run.runId, "suspended"))?.status).toBe("suspended");
+    await app.saveAssignees({
+      procedure: "m16-snapshot",
+      assignees: { "1.1": { kind: "human" }, "1.2": { kind: "human" } },
+    });
+    await app.submitFeedback({ runId: run.runId, nodeId: "1.1", verdict: "pass", text: "go" });
+    expect((await waitStatus(run.runId, "done"))?.status).toBe("done");
+    expect(toolCalls()).toBe(1);
+    expect((await app.listRunNodes({ runId: run.runId })).nodes.find((n) => n.nodeId === "1.2")?.assignee).toEqual({ kind: "tool" });
+  }, 60000);
+
+  it("⑩ 승인 대기 run에 피드백 제출 → conflict, 파일 생성 0", async () => {
+    const app = await mkApp();
+    await mkProcedure(app, "m16-approval-wait", true);
+    const run = await app.uiRun({ procedure: "m16-approval-wait", params: {} });
+    expect((await waitStatus(run.runId, "suspended"))?.status).toBe("suspended");
+    await expectConflict(
+      app.submitFeedback({ runId: run.runId, nodeId: "1.1", verdict: "pass", text: "no" }),
+    );
+    expect(existsSync(join(pfdir, "runs", run.runId, "feedback"))).toBe(false);
+  }, 60000);
+
+  it("⑪ 토큰 없이 PUT/feedback → 401, 파일 생성 0", async () => {
+    const app = await mkApp();
+    await mkProcedure(app, "m16-no-token");
+    await app.saveAssignees({
+      procedure: "m16-no-token",
+      assignees: { "1.1": { kind: "human" } },
+    });
+    const run = await app.uiRun({ procedure: "m16-no-token", params: {} });
+    await waitStatus(run.runId, "suspended");
+    const srv = await createUiServer({ app });
+    try {
+      const fb = await fetch(`${srv.url}/api/runs/${run.runId}/nodes/1.1/feedback`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ verdict: "pass" }),
+      });
+      expect(fb.status).toBe(401);
+      const put = await fetch(`${srv.url}/api/procedures/m16-no-token/assignees`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assignees: { "1.1": { kind: "tool" } } }),
+      });
+      expect(put.status).toBe(401);
+      expect(existsSync(join(pfdir, "runs", run.runId, "feedback"))).toBe(false);
+      expect(existsSync(join(pfdir, "procedures", "m16-approval-wait", "assignees.json"))).toBe(false);
+    } finally {
+      await srv.close();
+    }
+  }, 60000);
+
+  it("⑫ need_human 승인 거부 + pf_run_next 안내문", async () => {
+    const app = await mkApp();
+    await mkProcedure(app, "m16-human-next");
+    await app.saveAssignees({
+      procedure: "m16-human-next",
+      assignees: { "1.1": { kind: "human" } },
+    });
+    const run = await app.uiRun({ procedure: "m16-human-next", params: {} });
+    await waitStatus(run.runId, "suspended");
+    await expectConflict(
+      app.runApprove({ runId: run.runId, nodeId: "1.1", approved: true }),
+    );
+    await expect(
+      app.uiRunApprove({
+        runId: run.runId,
+        nodeId: "1.1",
+        approvalHash: "x",
+        approved: true,
+        expectedRevision: 0,
+      }),
+    ).rejects.toThrow(/사람 대기 할 일은 승인 대상이 아님/);
+    const next = await app.runNext({ runId: run.runId });
+    if (next.kind !== "need_human") throw new Error(`need_human 아님: ${next.kind}`);
+    expect(next.instruction).toContain(`/api/runs/${run.runId}/nodes/1.1/feedback`);
   }, 60000);
 });

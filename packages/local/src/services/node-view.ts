@@ -40,7 +40,7 @@ export function buildRunNodes(input: {
       } satisfies RunNodeView);
     if (e.kind === "node_start") {
       cur.status = "running";
-      cur.startedAt = e.at;
+      if (cur.startedAt === undefined) cur.startedAt = e.at;
       cur.stalled = false;
       delete cur.reason;
     } else if (e.kind === "node_end") {

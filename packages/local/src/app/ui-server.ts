@@ -664,11 +664,23 @@ export async function createUiServer(opts: {
           const mAssignees = /^\/api\/procedures\/([^/]+)\/assignees$/.exec(url.pathname);
           if (mAssignees) {
             const body = (await readJsonBody(req, res)) ?? {};
+            if (
+              typeof body !== "object" ||
+              body === null ||
+              Array.isArray(body) ||
+              Object.keys(body).length !== 1 ||
+              typeof body.assignees !== "object" ||
+              body.assignees === null ||
+              Array.isArray(body.assignees)
+            ) {
+              err(res, 400, "PUT 본문은 {assignees}만 허용");
+              return;
+            }
             send(
               res,
               await opts.app.saveAssignees({
                 procedure: pathId(mAssignees[1], "procedure"),
-                assignees: (body.assignees ?? body) as never,
+                assignees: body.assignees as never,
               }),
             );
             return;

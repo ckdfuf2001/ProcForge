@@ -105,23 +105,14 @@ function readAssigneeMap(file: string): Record<string, NodeAssignee> {
   }
 }
 
-/** M16-2: 이번 실행 override > 절차서 저장값 > tool */
+/** M16-3: 실행 중에는 시작 시 스냅샷(run 파일)만 읽는다 (없으면 tool). */
 function resolveAssignee(
   procforgeDir: string,
   runId: string,
-  procedure: string | undefined,
+  _procedure: string | undefined,
   nodeId: string,
 ): NodeAssignee {
-  const files = [
-    ...(procedure ? [join(procforgeDir, "procedures", procedure, "assignees.json")] : []),
-    join(procforgeDir, "runs", runId, "assignees.json"),
-  ];
-  let out: NodeAssignee = { kind: "tool" };
-  for (const file of files) {
-    const found = readAssigneeMap(file)[nodeId];
-    if (found) out = found;
-  }
-  return out;
+  return readAssigneeMap(join(procforgeDir, "runs", runId, "assignees.json"))[nodeId] ?? { kind: "tool" };
 }
 
 function readHumanFeedback(
@@ -141,6 +132,22 @@ function readHumanFeedback(
   } catch {
     return undefined;
   }
+}
+
+/** M16-3: node_end duration은 첫 node_start부터 계산한다 (재개 포함). */
+function nodeEndDurationMs(
+  procforgeDir: string,
+  runId: string,
+  nodeId: string,
+  at: string,
+  fallbackStartMs: number,
+): number {
+  const first = readNodeEvents(procforgeDir, runId).find(
+    (x) => x.event.kind === "node_start" && x.event.nodeId === nodeId,
+  );
+  const from = first ? Date.parse(first.event.at) : fallbackStartMs;
+  const ms = Date.parse(at) - from;
+  return Number.isFinite(ms) && ms >= 0 ? ms : 0;
 }
 
 function orderNodes(nodes: Node[]): Node[] {
@@ -1187,12 +1194,13 @@ async function execNode(
       ...(iteration !== undefined ? { iteration } : {}),
     });
   } else {
+    const at = new Date().toISOString();
     appendNodeLog(opts.procforgeDir, runId, {
       kind: "node_end",
       nodeId: n.id,
       status: r.status,
-      at: new Date().toISOString(),
-      durationMs: r.durationMs ?? Date.now() - started,
+      at,
+      durationMs: nodeEndDurationMs(opts.procforgeDir, runId, n.id, at, started),
       ...(iteration !== undefined ? { iteration } : {}),
     });
   }

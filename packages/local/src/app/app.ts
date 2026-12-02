@@ -2880,6 +2880,9 @@ async uiApprove(input: {
     }
     const st = readRunState(this.procforgeDir, input.runId) as RunState | undefined;
     if (!st) throw pfError("not_found", `run ${input.runId} not found`);
+    if (st.waiting?.kind === "need_human" || st.suspended?.kind === "need_human") {
+      throw pfError("conflict", "사람 대기 할 일은 승인 대상이 아님");
+    }
     // M7-close-b: expectedRevision을 **실제로 비교**한다(ui4-2). 화면이 본 리비전과
     // 지금 세션 리비전이 다르면 승인 전에 409 (무음 승인 금지, 다른 기기 끼어들기 차단).
     const s = await this.core.getSession(st.sessionId);
@@ -3588,10 +3591,14 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       this.startingRuns.delete(doc.name);
     }
     this.activeRuns.set(doc.name, started.runId);
-    if (overrides !== undefined) {
+    {
+      const merged = {
+        ...this.readAssigneeFile(join(this.procforgeDir, "procedures", ref, "assignees.json")),
+        ...((overrides ?? {}) as Record<string, { kind: string; name?: string }>),
+      };
       const runDir = join(this.procforgeDir, "runs", started.runId);
       mkdirSync(runDir, { recursive: true });
-      writeFileSync(join(runDir, "assignees.json"), JSON.stringify(overrides, null, 2));
+      writeFileSync(join(runDir, "assignees.json"), JSON.stringify(merged, null, 2));
     }
     appendRunLog(this.procforgeDir, started.runId, {
       level: "info",
@@ -3796,32 +3803,31 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     };
   }
 
-  /** M16-1: 실행 시작 시 1회 기록한 override가 절차서 저장값보다 우선한다. */
-  private readRunAssignees(runId: string, procedure: string): Record<string, { kind: string; name?: string }> {
+  /** M16-3: 담당자 파일을 읽는다 (없거나 손상되면 빈 객체). */
+  private readAssigneeFile(file: string): Record<string, { kind: string; name?: string }> {
     const out: Record<string, { kind: string; name?: string }> = {};
-    const files = [
-      join(this.procforgeDir, "procedures", procedure, "assignees.json"),
-      join(this.procforgeDir, "runs", runId, "assignees.json"),
-    ];
-    for (const file of files) {
-      try {
-        const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<
-          string,
-          { kind?: unknown; name?: unknown }
-        >;
-        for (const [nodeId, v] of Object.entries(parsed)) {
-          if (v && typeof v.kind === "string") {
-            out[nodeId] = {
-              kind: v.kind,
-              ...(typeof v.name === "string" ? { name: v.name } : {}),
-            };
-          }
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<
+        string,
+        { kind?: unknown; name?: unknown }
+      >;
+      for (const [nodeId, v] of Object.entries(parsed)) {
+        if (v && typeof v.kind === "string") {
+          out[nodeId] = {
+            kind: v.kind,
+            ...(typeof v.name === "string" ? { name: v.name } : {}),
+          };
         }
-      } catch {
-        // 파일 없음·손상은 기본 tool로 간주한다.
       }
+    } catch {
+      // 파일 없음·손상은 기본 tool로 간주한다.
     }
     return out;
+  }
+
+  /** M16-3: 실행 중에는 시작 시 스냅샷(run 파일)만 읽는다. */
+  private readRunAssignees(runId: string, _procedure: string): Record<string, { kind: string; name?: string }> {
+    return this.readAssigneeFile(join(this.procforgeDir, "runs", runId, "assignees.json"));
   }
 
   /** M16-1: 이력 탭용 run 목록 (최신 순, limit 1~200, before 커서). */
@@ -3919,6 +3925,10 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const waitingNode = st.waiting?.nodeId ?? st.suspended?.nodeId;
     if (!st.waiting && !st.suspended || waitingNode !== nodeId) {
       throw pfError("conflict", "기다리는 중이 아닌 할 일입니다.");
+    }
+    const waitingKind = st.waiting?.kind ?? st.suspended?.kind;
+    if (waitingKind !== "need_human") {
+      throw pfError("conflict", "사람 대기가 아닌 할 일입니다.");
     }
     if (input.verdict !== "pass" && input.verdict !== "reject") {
       throw pfError("bad_request", "verdict는 pass|reject 이어야 합니다.");
@@ -5197,7 +5207,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           runId,
           sessionId: st.sessionId,
           nodeId: st.suspended.nodeId,
-          instruction: `노드 ${st.suspended.nodeId}는 사람 피드백을 기다린다. pf_run_feedback 대신 UI의 피드백 제출을 사용하라.`,
+          instruction: `노드 ${st.suspended.nodeId}는 사람 피드백을 기다린다. POST /api/runs/${runId}/nodes/${st.suspended.nodeId}/feedback 로 제출하라.`,
         };
       }
       return {
@@ -5290,6 +5300,9 @@ async runApprove(a: {
       throw pfError("bad_request", "runId와nodeId가 필요합니다.");
     const st = readRunState(this.procforgeDir, runId);
     if (!st) throw pfError("not_found", `run ${runId} not found`);
+    if (st.waiting?.kind === "need_human" || st.suspended?.kind === "need_human") {
+      throw pfError("conflict", "사람 대기 할 일은 승인 대상이 아님");
+    }
     if (!st.pending.includes(nodeId))
       throw pfError("bad_request", `이 실행에서 대기 중이던 노드가 아닙니다: ${nodeId}`);
     const approvedFlag = a.approved !== false;
