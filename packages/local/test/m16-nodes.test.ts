@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProcForgeApp } from "../src/app/app.js";
@@ -16,18 +16,27 @@ useTmpCleanup();
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ECHO_CAT = [
   { server: "fake-ppt", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
+  { server: "human-count", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
 ];
+const COUNT_SERVER = resolve(__dirname, "fixtures/human-count-mcp/server.mjs");
 
 let root: string;
 let pfdir: string;
+let counter: string;
 beforeEach(() => {
   root = makeTmp("pf-m16-nodes-");
   pfdir = join(root, ".procforge");
   mkdirSync(pfdir, { recursive: true });
+  counter = join(root, "calls.log");
   const serverMjs = resolve(__dirname, "fixtures/fake-ppt-mcp/server.mjs");
   writeFileSync(
     join(root, "opencode.json"),
-    JSON.stringify({ mcp: { "fake-ppt": { type: "local", command: ["node", serverMjs] } } }),
+    JSON.stringify({
+      mcp: {
+        "fake-ppt": { type: "local", command: ["node", serverMjs] },
+        "human-count": { type: "local", command: ["node", COUNT_SERVER, counter] },
+      },
+    }),
     "utf8",
   );
 });
@@ -182,7 +191,7 @@ async function mkApp() {
   return new ProcForgeApp({ core: client, procforgeDir: pfdir, projectRoot: root });
 }
 
-async function mkProcedure(name: string, opts: { leaves?: number; external?: boolean } = {}) {
+async function mkProcedure(name: string, opts: { leaves?: number; external?: boolean; toolServer?: string } = {}) {
   const app = await mkApp();
   const leaves = opts.leaves ?? 2;
   const started = await app.core.pfStart({
@@ -191,6 +200,7 @@ async function mkProcedure(name: string, opts: { leaves?: number; external?: boo
     params: { who: "alice" },
   });
   const sid = started.session.id;
+  const tool = { server: opts.toolServer ?? "fake-ppt", name: "echo" };
   await app.core.pfResolve({
     sessionId: sid,
     nodeId: "1",
@@ -201,7 +211,7 @@ async function mkProcedure(name: string, opts: { leaves?: number; external?: boo
     await app.core.pfReport({
       sessionId: sid,
       nodeId: `1.${i}`,
-      tool: { server: "fake-ppt", name: "echo" },
+      tool,
       args: { note: "hi" },
       resultSummary: "ok",
       resultJson: { note: "hi" },
@@ -212,7 +222,7 @@ async function mkProcedure(name: string, opts: { leaves?: number; external?: boo
       sessionId: sid,
       nodeId: `1.${i}`,
       decision: "leaf",
-      tool: { server: "fake-ppt", name: "echo" },
+      tool,
       argSpecs: { note: { kind: "fixed", value: "hi" } } as never,
       ...(opts.external ? { sideEffect: "external" } : {}),
     });
@@ -228,6 +238,11 @@ async function waitStatus(runId: string, want: string) {
     await new Promise((r) => setTimeout(r, 50));
   }
   return readRunState(pfdir, runId);
+}
+
+function toolCalls(): number {
+  if (!existsSync(counter)) return 0;
+  return readFileSync(counter, "utf8").split("\n").filter((l) => l === "call").length;
 }
 
 function normalizeReport(raw: string): string {
@@ -322,47 +337,64 @@ describe("M16-1 노드 할 일 기록/API", () => {
     }
   }, 60000);
 
-  it("⑨ override 기록·절차서 값보다 우선·잘못된 id/agent name/human 제한은 bad_request", async () => {
+  it("⑨ override가 절차서 human 값보다 우선(동작) + 잘못된 입력은 각 메시지", async () => {
     const app = await mkApp();
-    await buildMapProcedure(app);
+    await mkProcedure("m16-assignee-valid", { toolServer: "human-count", leaves: 1 });
     writeFileSync(
-      join(pfdir, "procedures", "m16-map", "assignees.json"),
-      JSON.stringify({ "1.1": { kind: "tool" } }),
+      join(pfdir, "procedures", "m16-assignee-valid", "assignees.json"),
+      JSON.stringify({ "1.1": { kind: "human" } }),
       "utf8",
     );
     const run = await app.uiRun({
-      procedure: "m16-map",
+      procedure: "m16-assignee-valid",
       params: {},
-      assigneeOverrides: { "1.1": { kind: "agent", name: "reviewer" } },
+      assigneeOverrides: { "1.1": { kind: "tool" } },
     });
     expect((await waitStatus(run.runId, "done"))?.status).toBe("done");
+    expect(toolCalls()).toBe(1);
     const recorded = JSON.parse(
       readFileSync(join(pfdir, "runs", run.runId, "assignees.json"), "utf8"),
-    ) as Record<string, { kind: string; name?: string }>;
-    expect(recorded["1.1"]).toEqual({ kind: "agent", name: "reviewer" });
-    const nodes = (await app.listRunNodes({ runId: run.runId })).nodes;
-    expect(nodes.find((n) => n.nodeId === "1.1")?.assignee).toEqual({
-      kind: "agent",
-      name: "reviewer",
-    });
+    ) as Record<string, { kind: string }>;
+    expect(recorded["1.1"]).toEqual({ kind: "tool" });
+    expect((await app.listRunNodes({ runId: run.runId })).nodes.find((n) => n.nodeId === "1.1")?.assignee).toEqual({ kind: "tool" });
     const badCases = [
-      { name: "m16-bad-id", overrides: { "1.2.1": { kind: "tool" } } },
-      { name: "m16-bad-agent", overrides: { "1.1": { kind: "agent" } } },
-      { name: "m16-bad-human-ref", overrides: { "1.1": { kind: "human" } } },
-      { name: "m16-bad-human-map", overrides: { "1.2": { kind: "human" } } },
+      {
+        name: "m16-bad-id",
+        overrides: { "1.2.1": { kind: "tool" } },
+        msg: /assigneeOverrides 노드가 절차서에 없다/,
+      },
+      {
+        name: "m16-bad-agent-name",
+        overrides: { "1.1": { kind: "agent" } },
+        msg: /agent 담당자는 name\(1~64자\) 필수/,
+      },
+      {
+        name: "m16-bad-human-ref",
+        overrides: { "1.1": { kind: "human" } },
+        msg: /다른 노드가 참조하는 노드/,
+      },
+      {
+        name: "m16-bad-human-map",
+        overrides: { "1.2": { kind: "human" } },
+        msg: /map\/until 노드/,
+      },
+      {
+        name: "m16-bad-agent",
+        overrides: { "1.1": { kind: "agent", name: "build" } },
+        msg: /agent 담당은 아직 지원하지 않음\(M16-6\)/,
+      },
     ];
     for (const c of badCases) {
       await buildMapProcedure(app, c.name);
-      await expectBadRequest(
+      await expect(
         app.uiRun({ procedure: c.name, params: {}, assigneeOverrides: c.overrides }),
-        app,
-      );
+      ).rejects.toThrow(c.msg);
     }
   }, 120000);
 
-  it("⑩ HTTP POST /api/runs 경유로 override가 기록됨", async () => {
+  it("⑩ HTTP POST /api/runs 경유 human override가 기록되고 API에 waiting으로 보임", async () => {
     const app = await mkApp();
-    await buildMapProcedure(app);
+    await mkProcedure("m16-http-human", { toolServer: "human-count" });
     const srv = await createUiServer({ app });
     try {
       const res = await fetch(`${srv.url}/api/runs`, {
@@ -372,9 +404,9 @@ describe("M16-1 노드 할 일 기록/API", () => {
           "x-procforge-token": srv.token,
         },
         body: JSON.stringify({
-          procedure: "m16-map",
+          procedure: "m16-http-human",
           params: {},
-          assigneeOverrides: { "1.1": { kind: "agent", name: "http-agent" } },
+          assigneeOverrides: { "1.1": { kind: "human" } },
         }),
       });
       expect(res.status).toBe(200);
@@ -382,7 +414,14 @@ describe("M16-1 노드 할 일 기록/API", () => {
       const recorded = JSON.parse(
         readFileSync(join(pfdir, "runs", started.runId, "assignees.json"), "utf8"),
       ) as Record<string, { kind: string }>;
-      expect(recorded["1.1"]).toEqual({ kind: "agent", name: "http-agent" });
+      expect(recorded["1.1"]).toEqual({ kind: "human" });
+      expect((await waitStatus(started.runId, "suspended"))?.status).toBe("suspended");
+      expect((await app.listRunNodes({ runId: started.runId })).nodes.find((n) => n.nodeId === "1.1")).toMatchObject({
+        status: "waiting",
+        reason: "need_human",
+      });
+      await app.uiRunCancel({ runId: started.runId });
+      await waitStatus(started.runId, "cancelled");
     } finally {
       await srv.close();
     }
