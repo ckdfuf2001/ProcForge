@@ -1,0 +1,173 @@
+import { test, expect, type Page } from "@playwright/test";
+import { setup, seedSlowProcedure, CATALOG, TOOL, type Harness } from "./harness.js";
+import { cleanRegisteredTmp } from "@proof/shared/tmp.js";
+
+test.afterAll(() => cleanRegisteredTmp());
+
+let h: Harness;
+test.afterEach(async () => {
+  await h?.close();
+});
+
+async function seed(h: Harness, name: string, opts: { leaves?: number; humanNode?: string } = {}) {
+  const s = await h.app.start({ request: "할 일", toolCatalog: CATALOG as never });
+  const sid = s.sessionId;
+  const leaves = opts.leaves ?? 2;
+  await h.app.split({
+    sessionId: sid,
+    nodeId: "1",
+    reason: "M16 e2e 절차서입니다.",
+    children: Array.from({ length: leaves }, (_, i) => ({ goal: `할 일 ${i + 1}` })),
+    expectedRevision: 0,
+  });
+  for (let i = 1; i <= leaves; i++) {
+    const nid = `1.${i}`;
+    await h.app.report({
+      sessionId: sid,
+      nodeId: nid,
+      tool: TOOL,
+      args: { note: "hi" },
+      resultSummary: "ok",
+      resultJson: { note: "hi" },
+      selfVerdict: "pass",
+      selfReason: "ok",
+    });
+    await h.app.confirmLeaf({
+      sessionId: sid,
+      nodeId: nid,
+      tool: TOOL,
+      argSpecs: { note: { kind: "fixed", value: "hi" } } as never,
+    });
+  }
+  await h.app.finalize({ sessionId: sid, name });
+  if (opts.humanNode) {
+    await h.app.saveAssignees({
+      procedure: name,
+      assignees: { [opts.humanNode]: { kind: "human" } },
+    });
+  }
+  return name;
+}
+
+async function visit(page: Page) {
+  await page.goto(`${h.ui.url}/#t=${h.ui.token}`);
+  await expect(page.getByRole("heading", { name: "Proof" })).toBeVisible();
+  await page.locator("nav").getByRole("button", { name: "할 일" }).click();
+  await expect(page.getByTestId("pf-todo-board")).toBeVisible();
+}
+
+async function choose(page: Page, name: string) {
+  await page.getByTestId("pf-todo-procedure").selectOption(name);
+}
+
+function nodeRow(page: Page, id: string) {
+  return page.locator(`[data-testid="pf-todo-node"][data-node-id="${id}"]`);
+}
+
+test("① 작업 선택 → 실행 → 모든 leaf → 100%, ready 0건", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-basic");
+  await visit(page);
+  await choose(page, "todo-basic");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(nodeRow(page, "1.1")).toBeVisible({ timeout: 15000 });
+  await expect(nodeRow(page, "1.2")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 20000 });
+  await expect(page.getByTestId("pf-todo-tree")).not.toContainText("ready");
+});
+
+test("② human 저장 → 사람 대기 → 통과 제출 → 진행", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-human", { humanNode: "1.1" });
+  await visit(page);
+  await choose(page, "todo-human");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(nodeRow(page, "1.1")).toContainText("사람 대기", { timeout: 15000 });
+  await expect(page.getByTestId("pf-todo-feedback")).toBeVisible();
+  await page.getByTestId("pf-todo-feedback-text").fill("좋습니다");
+  await page.getByTestId("pf-todo-pass").click();
+  await expect(nodeRow(page, "1.1")).toContainText("통과", { timeout: 1500 });
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 20000 });
+});
+
+test("③ 반려 → 실패와 사람 반려 상세", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-reject", { humanNode: "1.1" });
+  await visit(page);
+  await choose(page, "todo-reject");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(nodeRow(page, "1.1")).toContainText("사람 대기", { timeout: 15000 });
+  await page.getByTestId("pf-todo-feedback-text").fill("다시 해주세요");
+  await page.getByTestId("pf-todo-reject").click();
+  await expect(nodeRow(page, "1.1")).toContainText("실패", { timeout: 15000 });
+  await expect(page.getByTestId("pf-todo-tree")).toContainText("사람 반려: 다시 해주세요");
+});
+
+test("④ 실행 중 배지 비활성 / human 불가 노드 배지 비활성", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-badge", { humanNode: "1.1" });
+  await visit(page);
+  await choose(page, "todo-badge");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(nodeRow(page, "1.1")).toContainText("사람 대기", { timeout: 15000 });
+  await expect(nodeRow(page, "1").getByTestId("pf-todo-assignee")).toBeDisabled();
+  await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee")).toBeDisabled();
+});
+
+test("⑤ 이력 탭에서 과거 run 클릭", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-history");
+  await visit(page);
+  await choose(page, "todo-history");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 20000 });
+  await page.getByTestId("pf-todo-tab-history").click();
+  await expect(page.getByTestId("pf-todo-history-run").first()).toBeVisible({ timeout: 15000 });
+  await page.getByTestId("pf-todo-history-run").first().click();
+  await expect(nodeRow(page, "1.1")).toContainText("통과", { timeout: 15000 });
+});
+
+test("⑥ 느린 작업 3개 실행 후 4번째는 상한 오류", async ({ page }) => {
+  h = await setup();
+  for (const n of ["todo-slow-1", "todo-slow-2", "todo-slow-3", "todo-slow-4"]) {
+    await seedSlowProcedure(h, n);
+  }
+  await visit(page);
+  for (const n of ["todo-slow-1", "todo-slow-2", "todo-slow-3"]) {
+    await choose(page, n);
+    await page.getByTestId("pf-todo-start").click();
+  }
+  await expect(page.getByTestId("pf-todo-run-chip")).toHaveCount(3, { timeout: 15000 });
+  await choose(page, "todo-slow-4");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(page.getByTestId("pf-todo-error")).toContainText("동시 실행 상한(3) 초과", { timeout: 15000 });
+});
+
+test("⑦ runId 가드: 빠른 전환에서 이전 run 트리가 남지 않음", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-guard-a", { leaves: 2 });
+  await seed(h, "todo-guard-b", { leaves: 3 });
+  await visit(page);
+  await choose(page, "todo-guard-a");
+  await page.getByTestId("pf-todo-start").click();
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 20000 });
+
+  const runA = await h.app.uiLatestRun({ procedure: "todo-guard-a" });
+  if (!runA.runId) throw new Error("run A 없음");
+  let firstNodesRead = true;
+  await page.route("**/nodes", async (route) => {
+    if (firstNodesRead) {
+      firstNodesRead = false;
+      await new Promise((r) => setTimeout(r, 8000));
+    }
+    await route.continue();
+  });
+  await choose(page, "todo-guard-b");
+  await page.getByTestId("pf-todo-start").click();
+  await choose(page, "todo-guard-a");
+  await page.getByTestId("pf-todo-tab-history").click();
+  const historyA = page.getByTestId("pf-todo-history-run").filter({ hasText: runA.runId.slice(0, 8) });
+  await expect(historyA).toBeVisible({ timeout: 10000 });
+  await historyA.click();
+  await expect(nodeRow(page, "1.3")).toHaveCount(0, { timeout: 12000 });
+});

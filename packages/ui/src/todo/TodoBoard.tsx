@@ -214,13 +214,12 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
           data-testid="pf-todo-procedure"
           value={selected}
           onChange={(e) => setSelected(e.target.value)}
-          disabled={Boolean(runId)}
         >
           {procedures.map((p) => (
             <option key={p.name} value={p.name}>{p.name}</option>
           ))}
         </select>
-        <button type="button" data-testid="pf-todo-start" disabled={busy || Boolean(runId) || !selected} onClick={() => void start()}>
+        <button type="button" data-testid="pf-todo-start" disabled={busy || !selected} onClick={() => void start()}>
           실행
         </button>
         <button type="button" data-testid="pf-todo-cancel" disabled={busy || !runId || !running} onClick={() => void cancel()}>
