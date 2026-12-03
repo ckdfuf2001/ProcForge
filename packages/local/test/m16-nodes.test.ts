@@ -533,4 +533,54 @@ describe("M16-1 노드 할 일 기록/API", () => {
     await expect(app.listRuns({ limit: 201 })).rejects.toThrow(/limit/);
     await expectBadRequest(app.listRuns({ before: "no-such-run-id" }));
   }, 60000);
+
+  it("⑫ 시작 직후 nodes에 모든 leaf가 ready, goal 있음, percent 0", async () => {
+    const app = await mkApp();
+    await mkProcedure("m16-tree-ready");
+    const started = await app.runStart({ procedure: "m16-tree-ready", params: {} });
+    const view = await app.listRunNodes({ runId: started.runId });
+    const leaves = view.nodes.filter((n) => n.isLeaf && !n.orphan);
+    expect(leaves.map((n) => n.nodeId).sort()).toEqual(["1.1", "1.2"]);
+    for (const n of leaves) {
+      expect(n.status).toBe("ready");
+      expect(n.goal).toBeTruthy();
+      expect(n.orphan).toBe(false);
+    }
+    expect(view.summary).toEqual({ leaves: 2, done: 0, percent: 0 });
+  }, 60000);
+
+  it("⑬ 2 leaf 중 1개 pass → percent 50", async () => {
+    const app = await mkApp();
+    await mkProcedure("m16-tree-half");
+    const started = await app.runStart({ procedure: "m16-tree-half", params: {} });
+    const at = new Date().toISOString();
+    appendNodeLog(pfdir, started.runId, { kind: "node_start", nodeId: "1.1", at });
+    appendNodeLog(pfdir, started.runId, {
+      kind: "node_end",
+      nodeId: "1.1",
+      status: "pass",
+      at,
+      durationMs: 0,
+    });
+    const view = await app.listRunNodes({ runId: started.runId });
+    expect(view.summary).toEqual({ leaves: 2, done: 1, percent: 50 });
+  }, 60000);
+
+  it("⑭ 현재 절차서에 없는 기록 노드는 orphan", async () => {
+    const app = await mkApp();
+    await mkProcedure("m16-orphan");
+    const started = await app.runStart({ procedure: "m16-orphan", params: {} });
+    const at = new Date().toISOString();
+    appendNodeLog(pfdir, started.runId, { kind: "node_start", nodeId: "9.9", at });
+    appendNodeLog(pfdir, started.runId, {
+      kind: "node_end",
+      nodeId: "9.9",
+      status: "pass",
+      at,
+      durationMs: 0,
+    });
+    const view = await app.listRunNodes({ runId: started.runId });
+    const orphan = view.nodes.find((n) => n.nodeId === "9.9");
+    expect(orphan).toMatchObject({ orphan: true, goal: "(현재 절차서에 없음)" });
+  }, 60000);
 });

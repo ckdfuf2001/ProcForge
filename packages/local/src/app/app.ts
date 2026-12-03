@@ -3875,6 +3875,9 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         .filter((e) => e.isDirectory())
         .map((e) => e.name);
     } catch {
+      if (input.before) {
+        throw pfError("bad_request", `before에 해당하는 run이 없다: ${input.before}`);
+      }
       return { runs: [] };
     }
     type Row = {
