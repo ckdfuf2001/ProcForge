@@ -544,8 +544,10 @@ describe("M16-1 노드 할 일 기록/API", () => {
     for (const n of leaves) {
       expect(n.status).toBe("ready");
       expect(n.goal).toBeTruthy();
+      expect(n.kind).toBe("leaf");
       expect(n.orphan).toBe(false);
     }
+    expect(view.nodes.find((n) => n.nodeId === "1")?.kind).toBe("group");
     expect(view.summary).toEqual({ leaves: 2, done: 0, percent: 0 });
   }, 60000);
 

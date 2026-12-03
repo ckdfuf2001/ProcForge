@@ -3805,7 +3805,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         id: n.id,
         parentId: n.parentId,
         goal: n.goal,
-        ...(n.kind === "map" || n.kind === "until" ? { kind: n.kind } : {}),
+        kind: n.kind === "map" || n.kind === "until" ? n.kind : n.children.length === 0 ? "leaf" : "group",
         isLeaf: n.children.length === 0,
       }));
     } catch {

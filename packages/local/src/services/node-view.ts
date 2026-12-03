@@ -50,7 +50,7 @@ export function buildRunNodes(input: {
       assignee: input.assignees[n.id] ?? { kind: "tool" },
       goal: n.goal,
       parentId: n.parentId,
-      kind: n.kind === "map" || n.kind === "until" ? n.kind : "leaf",
+      kind: n.kind ?? "leaf",
       isLeaf: n.isLeaf,
       orphan: false,
       stalled: false,

@@ -23,7 +23,7 @@
 
 - `GET /api/runs/:runId/nodes`
   - 응답 `{ runId, nodes: RunNodeView[], summary: { leaves, done, percent } }`
-  - `RunNodeView`: `nodeId, status, assignee{kind,name?}, goal, parentId?, kind("map"|"until"|"leaf"), isLeaf, orphan, startedAt?, endedAt?, durationMs?, detail?, stalled, reason?, iteration?, iterations?`
+  - `RunNodeView`: `nodeId, status, assignee{kind,name?}, goal, parentId?, kind("map"|"until"|"group"|"leaf"), isLeaf, orphan, startedAt?, endedAt?, durationMs?, detail?, stalled, reason?, iteration?, iterations?`
   - 절차서의 모든 노드를 포함하며 시작 전은 `status:"ready"`. 기록만 있고 현재 절차서에 없는 노드는 `orphan:true`, `goal:"(현재 절차서에 없음)"`.
   - `summary.percent`는 leaf 기준 정수 0~100, leaf가 없으면 `null`.
   - 오류: 없는 run → `not_found`

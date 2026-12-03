@@ -150,6 +150,10 @@ describe("M16 UI API 계약(HTTP)", () => {
       expect(keys(node as Record<string, unknown>)).toEqual([
         "assignee", "goal", "isLeaf", "kind", "nodeId", "orphan", "stalled", "status",
       ].concat(Object.keys(node as Record<string, unknown>).filter((k) => ["endedAt", "startedAt", "reason", "detail", "durationMs", "parentId", "iteration", "iterations"].includes(k))).sort());
+      for (const n of nodes.json.nodes as Record<string, unknown>[]) {
+        expect(["map", "until", "group", "leaf"]).toContain(n.kind);
+      }
+      expect((nodes.json.nodes as Record<string, unknown>[]).find((n) => n.nodeId === "1")?.kind).toBe("group");
 
       const fb = await call(`/api/runs/${runId}/nodes/1.1/feedback`, {
         method: "POST",

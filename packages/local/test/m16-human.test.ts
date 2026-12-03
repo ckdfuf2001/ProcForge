@@ -304,6 +304,11 @@ describe("M16-2 human 할 일", () => {
         body: JSON.stringify({ assignees: { "1.1": { kind: "tool" } } }),
       });
       expect(put.status).toBe(401);
+      expect(
+        JSON.parse(
+          readFileSync(join(pfdir, "procedures", "m16-no-token", "assignees.json"), "utf8"),
+        ) as unknown,
+      ).toEqual({ "1.1": { kind: "human" } });
       expect(existsSync(join(pfdir, "runs", run.runId, "feedback"))).toBe(false);
       expect(existsSync(join(pfdir, "procedures", "m16-approval-wait", "assignees.json"))).toBe(false);
     } finally {
