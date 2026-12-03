@@ -2,11 +2,24 @@ import { compareNodeIds } from "@proof/shared/ids.js";
 import type { NodeIteration, NodeLogEvent } from "./node-log.js";
 
 export type AssigneeView = { kind: string; name?: string };
+export type ProcedureNodeView = {
+  id: string;
+  parentId: string | null;
+  goal: string;
+  kind?: string;
+  isLeaf: boolean;
+};
+export type NodesSummary = { leaves: number; done: number; percent: number | null };
 
 export type RunNodeView = {
   nodeId: string;
   status: string;
   assignee: AssigneeView;
+  goal: string;
+  parentId?: string | null;
+  kind: string;
+  isLeaf: boolean;
+  orphan: boolean;
   startedAt?: string;
   endedAt?: string;
   durationMs?: number;
@@ -27,8 +40,22 @@ export function buildRunNodes(input: {
   runAlive: boolean;
   runStatus: string;
   assignees: Record<string, AssigneeView>;
+  procedureNodes: ProcedureNodeView[];
 }): RunNodeView[] {
   const byNode = new Map<string, RunNodeView>();
+  for (const n of input.procedureNodes) {
+    byNode.set(n.id, {
+      nodeId: n.id,
+      status: "ready",
+      assignee: input.assignees[n.id] ?? { kind: "tool" },
+      goal: n.goal,
+      parentId: n.parentId,
+      kind: n.kind === "map" || n.kind === "until" ? n.kind : "leaf",
+      isLeaf: n.isLeaf,
+      orphan: false,
+      stalled: false,
+    });
+  }
   for (const e of input.events) {
     const cur =
       byNode.get(e.nodeId) ??
@@ -36,6 +63,10 @@ export function buildRunNodes(input: {
         nodeId: e.nodeId,
         status: "ready",
         assignee: input.assignees[e.nodeId] ?? { kind: "tool" },
+        goal: "(현재 절차서에 없음)",
+        kind: "leaf",
+        isLeaf: false,
+        orphan: true,
         stalled: false,
       } satisfies RunNodeView);
     if (e.kind === "node_start") {
@@ -57,9 +88,11 @@ export function buildRunNodes(input: {
     if (e.iteration !== undefined) cur.iteration = e.iteration;
     byNode.set(e.nodeId, cur);
   }
+  const eventIds = new Set(input.events.map((e) => e.nodeId));
   for (const r of input.results) {
     const existing = byNode.get(r.nodeId);
     if (existing) {
+      if (!eventIds.has(r.nodeId)) existing.status = r.status;
       if (r.detail !== undefined) existing.detail = r.detail;
       continue;
     }
@@ -67,6 +100,10 @@ export function buildRunNodes(input: {
       nodeId: r.nodeId,
       status: r.status,
       assignee: input.assignees[r.nodeId] ?? { kind: "tool" },
+      goal: "(현재 절차서에 없음)",
+      kind: "leaf",
+      isLeaf: false,
+      orphan: true,
       stalled: false,
       ...(r.detail !== undefined ? { detail: r.detail } : {}),
     });
@@ -85,6 +122,11 @@ export function buildRunNodes(input: {
         nodeId: parentId,
         status: byNode.get(parentId)?.status ?? "ready",
         assignee: input.assignees[parentId] ?? { kind: "tool" },
+        goal: byNode.get(parentId)?.goal ?? "(현재 절차서에 없음)",
+        parentId: byNode.get(parentId)?.parentId ?? null,
+        kind: byNode.get(parentId)?.kind ?? "leaf",
+        isLeaf: byNode.get(parentId)?.isLeaf ?? false,
+        orphan: byNode.get(parentId)?.orphan ?? true,
         stalled: false,
       };
       top.set(parentId, parent);
@@ -109,4 +151,15 @@ export function buildRunNodes(input: {
   };
   for (const v of out) applyStall(v);
   return out.sort((a, b) => compareNodeIds(a.nodeId, b.nodeId));
+}
+
+/** M16-3: leaf 기준 진행률. leaf가 없으면 percent는 null. */
+export function summarizeNodes(nodes: RunNodeView[]): NodesSummary {
+  const leaves = nodes.filter((n) => n.isLeaf && !n.orphan);
+  const done = leaves.filter((n) => n.status === "pass").length;
+  return {
+    leaves: leaves.length,
+    done,
+    percent: leaves.length === 0 ? null : Math.round((done * 100) / leaves.length),
+  };
 }

@@ -47,6 +47,7 @@ export type UiApp = Pick<
   | "listRunNodes"
   | "submitFeedback"
   | "saveAssignees"
+  | "getProcedureAssignees"
   | "uiApprovalInfo"
   | "uiApprove"
   | "uiRunApprove"
@@ -453,6 +454,17 @@ export async function createUiServer(opts: {
         // M7-5-4: 실행 화면 — 절차서 목록
         if (req.method === "GET" && url.pathname === "/api/procedures") {
           send(res, await opts.app.listProcedures());
+          return;
+        }
+        // M16-3: 절차서 담당자 저장값 조회 (없으면 {}).
+        const mAssigneeGet = /^\/api\/procedures\/([^/]+)\/assignees$/.exec(url.pathname);
+        if (req.method === "GET" && mAssigneeGet) {
+          send(
+            res,
+            await opts.app.getProcedureAssignees({
+              procedure: pathId(mAssigneeGet[1], "procedure"),
+            }),
+          );
           return;
         }
         // M10-3-api: 불러온 메모리 — 유사 분석 조회 (읽기 전용, 로컬 전용).

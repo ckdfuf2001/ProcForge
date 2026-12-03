@@ -94,7 +94,13 @@ import {
 } from "./run-control.js";
 import { readNodeEvents, appendNodeLog } from "../services/node-log.js";
 import { writeAtomicFile } from "../fsutil.js";
-import { buildRunNodes, type RunNodeView } from "../services/node-view.js";
+import {
+  buildRunNodes,
+  summarizeNodes,
+  type RunNodeView,
+  type NodesSummary,
+  type ProcedureNodeView,
+} from "../services/node-view.js";
 import { unifiedDiff } from "../services/diff.js";
 import {
   readSandboxed,
@@ -3772,6 +3778,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
   async listRunNodes(input: { runId: string }): Promise<{
     runId: string;
     nodes: RunNodeView[];
+    summary: NodesSummary;
   }> {
     const runId = String(input.runId ?? "");
     const st = readRunState(this.procforgeDir, runId);
@@ -3791,16 +3798,28 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     }
     const runAlive =
       [...this.activeRuns.values()].includes(runId) || this.isRunAlive(st.procedure, runId);
-    return {
-      runId,
-      nodes: buildRunNodes({
-        events,
-        results,
-        runAlive,
-        runStatus: this.runStatus(st),
-        assignees: this.readRunAssignees(runId, st.procedure),
-      }),
-    };
+    let procedureNodes: ProcedureNodeView[] = [];
+    try {
+      const { doc } = loadProcedureDoc(this.procforgeDir, st.procedure);
+      procedureNodes = doc.nodes.map((n) => ({
+        id: n.id,
+        parentId: n.parentId,
+        goal: n.goal,
+        ...(n.kind === "map" || n.kind === "until" ? { kind: n.kind } : {}),
+        isLeaf: n.children.length === 0,
+      }));
+    } catch {
+      // 절차서가 삭제됐으면 기록만으로 표시한다.
+    }
+    const nodes = buildRunNodes({
+      events,
+      results,
+      runAlive,
+      runStatus: this.runStatus(st),
+      assignees: this.readRunAssignees(runId, st.procedure),
+      procedureNodes,
+    });
+    return { runId, nodes, summary: summarizeNodes(nodes) };
   }
 
   /** M16-3: 담당자 파일을 읽는다 (없거나 손상되면 빈 객체). */
@@ -3959,6 +3978,19 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     return { ok: true };
   }
 
+  /** M16-3: 절차서에 저장된 담당자 그대로(없으면 {}). */
+  async getProcedureAssignees(input: {
+    procedure: string;
+  }): Promise<Record<string, { kind: string; name?: string }>> {
+    const ref = String(input.procedure ?? "");
+    try {
+      loadProcedureDoc(this.procforgeDir, ref);
+    } catch {
+      throw pfError("not_found", `절차서를 찾을 수 없다: ${ref}`);
+    }
+    return this.readAssigneeFile(join(this.procforgeDir, "procedures", ref, "assignees.json"));
+  }
+
   /** M16-2: 절차서 담당자 저장 (시작 시 override와 같은 검증). */
   async saveAssignees(input: {
     procedure: string;
@@ -3998,6 +4030,10 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         default?: string;
         description: string;
       }[];
+      leaves: number;
+      lastRun: { runId: string; status: string; startedAt: string } | null;
+      needsReapproval: number;
+      assignees: { human: number; agent: number };
     }[];
   }> {
     const root = join(this.procforgeDir, "procedures");
@@ -4009,6 +4045,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     } catch {
       return { procedures: [] };
     }
+    const progress = new Map(listProcedureProgress(this.procforgeDir).map((p) => [p.name, p]));
     const out: {
       name: string;
       params: {
@@ -4018,12 +4055,21 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         default?: string;
         description: string;
       }[];
+      leaves: number;
+      lastRun: { runId: string; status: string; startedAt: string } | null;
+      needsReapproval: number;
+      assignees: { human: number; agent: number };
     }[] = [];
     for (const dirName of names.sort()) {
       // M10-lock-legacy: procedures/.locks 같은 내부 항목은 절차서가 아니다.
       if (dirName.startsWith(".")) continue;
       try {
         const { doc } = loadProcedureDoc(this.procforgeDir, dirName);
+        const p = progress.get(doc.name);
+        const last = (await this.listRuns({ procedure: doc.name, limit: 1 })).runs[0];
+        const saved = Object.values(
+          this.readAssigneeFile(join(root, dirName, "assignees.json")),
+        );
         out.push({
           name: doc.name,
           params: Object.entries(doc.params ?? {}).map(([k, v]) => ({
@@ -4033,6 +4079,15 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
             ...(v.default !== undefined ? { default: v.default } : {}),
             description: v.description,
           })),
+          leaves: p?.leaves ?? 0,
+          lastRun: last
+            ? { runId: last.runId, status: last.status, startedAt: last.startedAt }
+            : null,
+          needsReapproval: p?.needsReapproval.length ?? 0,
+          assignees: {
+            human: saved.filter((v) => v.kind === "human").length,
+            agent: saved.filter((v) => v.kind === "agent").length,
+          },
         });
       } catch {
         // 손상·읽기 실패 항목은 목록에서 제외
