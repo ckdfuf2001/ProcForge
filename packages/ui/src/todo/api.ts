@@ -61,7 +61,16 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
         ...(init.headers ?? {}),
       },
     });
-    if (!res.ok) throw new Error(`${res.status}`);
+    if (!res.ok) {
+      let message = `${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: { message?: string } };
+        if (body.error?.message) message = body.error.message;
+      } catch {
+        // 본문이 JSON이 아니면 상태 코드만 쓴다.
+      }
+      throw new Error(message);
+    }
     return (await res.json()) as T;
   }
 

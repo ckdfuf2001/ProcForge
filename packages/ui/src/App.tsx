@@ -7,6 +7,7 @@ import {
   type StoreInfo,
   type NodeRow,
 } from "./api.js";
+import { TodoBoard } from "./todo/TodoBoard.js";
 import {
   clearToken,
   initAuth,
@@ -59,7 +60,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [tab, setTab] = useState<"sessions" | "run">("sessions");
+  const [tab, setTab] = useState<"sessions" | "run" | "todo">("sessions");
   // M8-ui3: 세션 안에서 "분해 라운드" 3단 화면과 "트리"를 고른다.
   const [view, setView] = useState<"rounds" | "tree" | "guide">("rounds");
   // M7-5-4: 실행 화면 "이 노드 열기" → 세션 탭의 상세로 이동 (n 은 재진입 강제용)
@@ -203,8 +204,16 @@ export function App() {
         >
           실행
         </button>
+        <button
+          type="button"
+          aria-pressed={tab === "todo"}
+          onClick={() => setTab("todo")}
+        >
+          할 일
+        </button>
       </nav>
       {tab === "run" && <RunPanel onOpenNode={openNode} />}
+      {tab === "todo" && <TodoBoard apiBase="/api" />}
       {tab === "sessions" && picked && (
         <section className="panel session-detail">
           <div className="section-bar">

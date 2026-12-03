@@ -1,0 +1,164 @@
+.pf-todo-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  color: var(--pf-text, #1b1f23);
+  font-size: 14px;
+}
+
+.pf-todo-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pf-todo-top select,
+.pf-todo-top button {
+  border: 1px solid var(--pf-border, #ccd3d9);
+  border-radius: 4px;
+  background: var(--pf-panel, #ffffff);
+  color: inherit;
+  padding: 4px 8px;
+}
+
+.pf-todo-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.pf-todo-progress-bar {
+  height: 8px;
+  min-width: 2px;
+  border-radius: 4px;
+  background: var(--pf-accent, #2b7a78);
+}
+
+.pf-todo-runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pf-todo-chip {
+  font-size: 12px;
+}
+
+.pf-todo-error {
+  border: 1px solid var(--pf-error, #b00020);
+  border-radius: 4px;
+  padding: 6px;
+  color: var(--pf-error, #b00020);
+}
+
+.pf-todo-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--pf-border, #ccd3d9);
+}
+
+.pf-todo-tabs button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 6px 10px;
+}
+
+.pf-todo-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(320px, 2fr);
+  gap: 8px;
+}
+
+.pf-todo-left ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pf-todo-left li {
+  padding: 4px 0;
+}
+
+.pf-todo-node {
+  border-bottom: 1px solid var(--pf-border, #e3e8ec);
+}
+
+.pf-todo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.pf-todo-id {
+  font-family: var(--pf-mono, monospace);
+  font-size: 12px;
+}
+
+.pf-todo-goal {
+  flex: 1 1 auto;
+}
+
+.pf-todo-label {
+  border-radius: 8px;
+  padding: 1px 6px;
+  background: var(--pf-muted, #eef2f5);
+  white-space: nowrap;
+}
+
+.pf-todo-badge {
+  border: 1px solid var(--pf-border, #ccd3d9);
+  border-radius: 8px;
+  background: var(--pf-panel, #ffffff);
+  color: inherit;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.pf-todo-badge:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.pf-todo-elapsed,
+.pf-todo-line {
+  font-size: 12px;
+  color: var(--pf-muted-text, #586069);
+}
+
+.pf-todo-feedback {
+  display: flex;
+  gap: 6px;
+  padding: 6px 0 6px 14px;
+}
+
+.pf-todo-feedback textarea {
+  flex: 1 1 auto;
+  min-height: 36px;
+  border: 1px solid var(--pf-border, #ccd3d9);
+  border-radius: 4px;
+  background: var(--pf-panel, #ffffff);
+  color: inherit;
+}
+
+.pf-todo-feedback button {
+  border: 1px solid var(--pf-border, #ccd3d9);
+  border-radius: 4px;
+  background: var(--pf-panel, #ffffff);
+  color: inherit;
+}
+
+@media (max-width: 768px) {
+  .pf-todo-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .pf-todo-row {
+    flex-wrap: wrap;
+  }
+}
