@@ -3,7 +3,7 @@
 //   127.0.0.1 쿠키는 포트를 구분하지 않아 다른 로컬 서버와 섞인다.
 // - sessionStorage 자체가 출처(스킴·호스트·포트) 단위라 키에 origin 을 넣어 명시한다.
 // - #t= 로 들어온 토큰도 저장한 뒤 주소에서 지운다 (XSS·히스토리 유출면 축소).
-const ORIGIN = location.origin;
+const ORIGIN = typeof location === "undefined" ? "" : location.origin;
 const TOKEN_KEY = `pf.token:${ORIGIN}`;
 const INSTANCE_KEY = `pf.instance:${ORIGIN}`;
 
