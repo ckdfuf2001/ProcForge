@@ -143,31 +143,46 @@ test("⑥ 느린 작업 3개 실행 후 4번째는 상한 오류", async ({ page
   await expect(page.getByTestId("pf-todo-error")).toContainText("동시 실행 상한(3) 초과", { timeout: 15000 });
 });
 
-test("⑦ runId 가드: 빠른 전환에서 이전 run 트리가 남지 않음", async ({ page }) => {
+test("⑦ runId 가드: 이력 run 빠른 전환에서 이전 트리가 남지 않음", async ({ page }) => {
   h = await setup();
   await seed(h, "todo-guard-a", { leaves: 2 });
+  const a = await h.app.uiRun({ procedure: "todo-guard-a", params: {} });
+  for (let i = 0; i < 400; i++) {
+    if ((await h.app.uiRunInfo({ runId: a.runId })).status === "done") break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const runA = a.runId;
   await seed(h, "todo-guard-b", { leaves: 3 });
+  const b = await h.app.uiRun({ procedure: "todo-guard-b", params: {} });
+  for (let i = 0; i < 400; i++) {
+    if ((await h.app.uiRunInfo({ runId: b.runId })).status === "done") break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const runB = b.runId;
+
   await visit(page);
   await choose(page, "todo-guard-a");
-  await page.getByTestId("pf-todo-start").click();
-  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 20000 });
-
-  const runA = await h.app.uiLatestRun({ procedure: "todo-guard-a" });
-  if (!runA.runId) throw new Error("run A 없음");
-  let firstNodesRead = true;
-  await page.route("**/nodes", async (route) => {
-    if (firstNodesRead) {
-      firstNodesRead = false;
-      await new Promise((r) => setTimeout(r, 8000));
-    }
-    await route.continue();
-  });
-  await choose(page, "todo-guard-b");
-  await page.getByTestId("pf-todo-start").click();
-  await choose(page, "todo-guard-a");
   await page.getByTestId("pf-todo-tab-history").click();
-  const historyA = page.getByTestId("pf-todo-history-run").filter({ hasText: runA.runId.slice(0, 8) });
-  await expect(historyA).toBeVisible({ timeout: 10000 });
-  await historyA.click();
-  await expect(nodeRow(page, "1.3")).toHaveCount(0, { timeout: 12000 });
+  await expect(page.getByTestId("pf-todo-history-run")).toHaveCount(1, { timeout: 15000 });
+  await page.unrouteAll({ behavior: "wait" });
+  let switched = false;
+  let bReads = 0;
+  await page.route("**/nodes", async (route) => {
+    const url = route.request().url();
+    if (url.includes(runA)) {
+      await new Promise((r) => setTimeout(r, 3000));
+      await route.continue();
+      return;
+    }
+    if (switched && bReads++ > 0) await route.abort();
+    else await route.continue();
+  });
+  await page.getByTestId("pf-todo-history-run").filter({ hasText: runA.slice(0, 8) }).click();
+  await choose(page, "todo-guard-b");
+  await expect(page.getByTestId("pf-todo-history-run")).toHaveCount(1, { timeout: 15000 });
+  switched = true;
+  await page.getByTestId("pf-todo-history-run").filter({ hasText: runB.slice(0, 8) }).click();
+  await page.waitForTimeout(3500);
+  await expect(nodeRow(page, "1.3")).toBeVisible({ timeout: 1000 });
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("3/3 (100%)");
 });
