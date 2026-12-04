@@ -55,6 +55,7 @@ describe("M16 API 클라이언트", () => {
     expect(urls[0]).toBe("/api/procforge/procedures");
     expect(urls[0].startsWith("/api/procforge")).toBe(true);
     expect(() => createTodoApi("http://x/api", { fetchImpl })).toThrow(/상대 경로/);
+    expect(() => createTodoApi("//evil/api", { fetchImpl })).toThrow(/상대 경로/);
   });
 
   it("모든 M16 라우트를 apiBase 아래로 호출한다", async () => {

@@ -43,7 +43,7 @@ export type TodoApiDeps = {
 
 /** M16 라우트 전체 감싸기. apiBase는 상대 경로만 허용(절대 URL 금지). */
 export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
-  if (!apiBase.startsWith("/") || /^https?:\/\//i.test(apiBase)) {
+  if (!apiBase.startsWith("/") || apiBase.startsWith("//") || /^https?:\/\//i.test(apiBase)) {
     throw new Error("apiBase는 /로 시작하는 상대 경로여야 한다");
   }
   const fetchImpl = deps.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));

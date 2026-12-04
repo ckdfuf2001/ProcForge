@@ -157,7 +157,11 @@ export function App() {
         </button>
       </nav>
       {tab === "run" && <RunPanel onOpenNode={openNode} />}
-      {tab === "todo" && <TodoBoard apiBase="/api" />}
+      {tab === "todo" && (
+        <TodoBoard
+          apiBase={new URLSearchParams(window.location.search).get("apiBase") ?? "/api"}
+        />
+      )}
       {tab === "sessions" && picked && (
         <section className="panel session-detail">
           <div className="section-bar">
