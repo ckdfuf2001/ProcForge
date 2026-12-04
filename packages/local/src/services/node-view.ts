@@ -1,6 +1,8 @@
 import { compareNodeIds } from "@proof/shared/ids.js";
 import type { NodeIteration, NodeLogEvent } from "./node-log.js";
 
+export const STALL_WARN_MS = 120000;
+
 export type AssigneeView = { kind: string; name?: string };
 export type ProcedureNodeView = {
   id: string;
@@ -8,6 +10,7 @@ export type ProcedureNodeView = {
   goal: string;
   kind?: string;
   isLeaf: boolean;
+  timeoutMs?: number;
 };
 export type NodesSummary = { leaves: number; done: number; percent: number | null };
 
@@ -26,6 +29,7 @@ export type RunNodeView = {
   detail?: string;
   stalled: boolean;
   reason?: string;
+  stallWarn?: { sinceMs: number };
   iteration?: NodeIteration;
   iterations?: RunNodeView[];
 };
@@ -41,6 +45,7 @@ export function buildRunNodes(input: {
   runStatus: string;
   assignees: Record<string, AssigneeView>;
   procedureNodes: ProcedureNodeView[];
+  nowMs?: number;
 }): RunNodeView[] {
   const byNode = new Map<string, RunNodeView>();
   for (const n of input.procedureNodes) {
@@ -150,6 +155,20 @@ export function buildRunNodes(input: {
     for (const child of v.iterations ?? []) applyStall(child);
   };
   for (const v of out) applyStall(v);
+
+  const now = input.nowMs ?? Date.now();
+  const thresholds = new Map(input.procedureNodes.map((n) => [n.id, n.timeoutMs]));
+  const applyWarn = (v: RunNodeView): void => {
+    if (v.stalled || v.endedAt !== undefined || v.startedAt === undefined) {
+      for (const child of v.iterations ?? []) applyWarn(child);
+      return;
+    }
+    const timeoutMs = thresholds.get(v.nodeId);
+    const sinceMs = timeoutMs !== undefined ? Math.floor(timeoutMs * 0.8) : STALL_WARN_MS;
+    if (now - Date.parse(v.startedAt) >= sinceMs) v.stallWarn = { sinceMs };
+    for (const child of v.iterations ?? []) applyWarn(child);
+  };
+  for (const v of out) applyWarn(v);
   return out.sort((a, b) => compareNodeIds(a.nodeId, b.nodeId));
 }
 

@@ -3807,6 +3807,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         goal: n.goal,
         kind: n.kind === "map" || n.kind === "until" ? n.kind : n.children.length === 0 ? "leaf" : "group",
         isLeaf: n.children.length === 0,
+        ...(() => {
+          const spec = (n.args as Record<string, unknown> | undefined)?.script;
+          const timeoutMs = (spec as { timeoutMs?: unknown } | undefined)?.timeoutMs;
+          return typeof timeoutMs === "number" ? { timeoutMs } : {};
+        })(),
       }));
     } catch {
       // 절차서가 삭제됐으면 기록만으로 표시한다.

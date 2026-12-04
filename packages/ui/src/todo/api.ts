@@ -14,6 +14,7 @@ export type TodoNode = {
   detail?: string;
   stalled: boolean;
   reason?: string;
+  stallWarn?: { sinceMs: number };
   iteration?: { parent: string; index: number; total?: number };
   iterations?: TodoNode[];
 };

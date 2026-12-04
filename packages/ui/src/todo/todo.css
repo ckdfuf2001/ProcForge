@@ -111,6 +111,14 @@
   white-space: nowrap;
 }
 
+.pf-todo-stall-warn {
+  border-radius: 8px;
+  padding: 1px 6px;
+  background: var(--pf-warn, #fff3cd);
+  color: var(--pf-warn-text, #7a5a00);
+  white-space: nowrap;
+}
+
 .pf-todo-badge {
   border: 1px solid var(--pf-border, #ccd3d9);
   border-radius: 8px;

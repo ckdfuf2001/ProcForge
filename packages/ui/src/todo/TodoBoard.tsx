@@ -7,7 +7,7 @@ import {
   type TodoNode,
   type TodoView,
 } from "./api.js";
-import { assigneeLabel, labelFor } from "./labels.js";
+import { assigneeLabel, labelFor, STALL_WARN_LABEL } from "./labels.js";
 import "./todo.css";
 
 type Active = { procedure: string; runId: string; status: string; waiting: boolean };
@@ -43,6 +43,11 @@ function NodeRow({
         <span className="pf-todo-id">{node.nodeId}</span>
         <span className="pf-todo-goal">{node.goal}</span>
         <span className="pf-todo-label" data-testid="pf-todo-label">{labelFor(node)}</span>
+        {node.stallWarn && (
+          <span className="pf-todo-stall-warn" data-testid="pf-todo-stall-warn" title={`${node.stallWarn.sinceMs}ms 초과`}>
+            {STALL_WARN_LABEL}
+          </span>
+        )}
         <button
           type="button"
           className="pf-todo-badge"

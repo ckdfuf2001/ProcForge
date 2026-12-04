@@ -8,6 +8,7 @@ import { testStack } from "./client-mode.js";
 import { listChildren } from "../src/app/run-control.js";
 import { readRunState } from "../src/services/run-state.js";
 import { appendNodeLog, readNodeEvents } from "../src/services/node-log.js";
+import { buildRunNodes, STALL_WARN_MS } from "../src/services/node-view.js";
 import { makeTmp } from "@proof/shared/tmp.js";
 import { useTmpCleanup } from "./tmp-hooks.js";
 
@@ -585,4 +586,31 @@ describe("M16-1 노드 할 일 기록/API", () => {
     const orphan = view.nodes.find((n) => n.nodeId === "9.9");
     expect(orphan).toMatchObject({ orphan: true, goal: "(현재 절차서에 없음)" });
   }, 60000);
+
+  it("⑮ 멈춤 경고: timeout 80% 기준 전에는 없고 초과하면 stallWarn", () => {
+    const base = Date.parse("2026-12-04T00:00:00.000Z");
+    const events = [
+      { kind: "node_start" as const, nodeId: "1.1", at: new Date(base).toISOString() },
+    ];
+    const input = {
+      events,
+      results: [],
+      runAlive: true,
+      runStatus: "running",
+      assignees: {},
+      procedureNodes: [
+        { id: "1.1", parentId: "1", goal: "g", isLeaf: true, timeoutMs: 10000 },
+      ],
+    };
+    const before = buildRunNodes({ ...input, nowMs: base + 7999 });
+    expect(before[0]?.stallWarn).toBeUndefined();
+    const after = buildRunNodes({ ...input, nowMs: base + 8000 });
+    expect(after[0]?.stallWarn).toEqual({ sinceMs: 8000 });
+    const noTimeout = buildRunNodes({
+      ...input,
+      procedureNodes: [{ id: "1.1", parentId: "1", goal: "g", isLeaf: true }],
+      nowMs: base + STALL_WARN_MS,
+    });
+    expect(noTimeout[0]?.stallWarn).toEqual({ sinceMs: STALL_WARN_MS });
+  });
 });
