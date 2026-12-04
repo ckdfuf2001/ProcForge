@@ -304,10 +304,9 @@ async function cmdUi(): Promise<number> {
     const srv = await createUiServer({ app, port, ...(readOnly ? { readOnly: true as const } : {}) });
     // M8-1-close2 b: 신호 감시 결과 → SSE signal 배지.
     app.setSignalNotifier((sid, payload) => srv.pushSignal(sid, payload));
-    const withToken = `${srv.url}#t=${srv.token}`;
-    // M7-1: URL+토큰 1회 출력 (토큰은 fragment라 서버 로그·히스토리에 남지 않음).
-    console.log(`ui: ${withToken}`);
-    if (values.open) openUrl(withToken);
+    // M16-5: 토큰 없이 주소만 출력한다.
+    console.log(`ui: ${srv.url}/`);
+    if (values.open) openUrl(srv.url);
     await new Promise(() => {});
     return 0;
   } catch (e) {

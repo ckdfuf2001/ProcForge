@@ -2,7 +2,7 @@
 
 모든 요청은 `apiBase` 기준 상대 경로로 호출한다. 단독 실행은 `/api`, webui 내부는 `/api/procforge`.
 
-공통 헤더: `x-procforge-token: <토큰>` (fragment로 전달된 값). `/api/*`는 토큰이 없으면 `401 unauthorized`, Host/Origin 불일치는 `403`, 분당 401 초과는 `429`. 쓰기는 `content-type: application/json`.
+인증: 토큰 없음. Host/Origin 검사(불일치 `403`)와 `127.0.0.1` 바인딩만 유지한다. 쓰기는 `content-type: application/json`. 옛 주소의 `#t=`는 무시한다.
 
 오류 코드: `bad_request`(형식/값), `conflict`(중복·비대기·limit/before), `not_found`(없는 run/절차서). PfError는 텍스트에 코드 접두를 붙인다.
 

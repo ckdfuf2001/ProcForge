@@ -1,5 +1,3 @@
-import { getToken } from "../auth.js";
-
 export type TodoAssignee = { kind: string; name?: string };
 export type TodoNode = {
   nodeId: string;
@@ -39,7 +37,6 @@ export type ProcedureRow = {
 };
 
 export type TodoApiDeps = {
-  token?: string;
   fetchImpl?: typeof fetch;
 };
 
@@ -56,7 +53,6 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
     const res = await fetchImpl(path(p), {
       ...init,
       headers: {
-        "x-procforge-token": deps.token ?? getToken(),
         ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
         ...(init.headers ?? {}),
       },

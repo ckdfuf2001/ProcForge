@@ -1,4 +1,3 @@
-import { getToken, notifyAuthLost } from "./auth.js";
 
 // UI API 타입 (JSON 계약. shared DTO 모양을 미러링 — ui는 local import 금지).
 export type SessionRow = {
@@ -294,20 +293,15 @@ async function fail(path: string, r: Response): Promise<ApiError> {
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(path, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-procforge-token": getToken(),
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (r.status === 401) notifyAuthLost();
   if (!r.ok) throw await fail(path, r);
   return (await r.json()) as T;
 }
 
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(path, { headers: { "x-procforge-token": getToken() } });
-  if (r.status === 401) notifyAuthLost();
+  const r = await fetch(path);
   if (!r.ok) throw await fail(path, r);
   return (await r.json()) as T;
 }
@@ -497,7 +491,6 @@ function subscribeSse(
     try {
       const r = await fetch(path, {
         headers: {
-          "x-procforge-token": getToken(),
           accept: "text/event-stream",
           ...(lastEventId && lastEventId.v > 0
             ? { "last-event-id": String(lastEventId.v) }
@@ -506,8 +499,7 @@ function subscribeSse(
         signal: ctrl.signal,
       });
       if (!r.ok || !r.body) {
-        if (r.status === 401) notifyAuthLost();
-        handlers.onStatus?.(r.status === 401 ? "closed" : "error");
+        handlers.onStatus?.("error");
         return;
       }
       handlers.onStatus?.("open");

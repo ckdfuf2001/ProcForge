@@ -8,14 +8,7 @@ import {
   type NodeRow,
 } from "./api.js";
 import { TodoBoard } from "./todo/TodoBoard.js";
-import {
-  clearToken,
-  initAuth,
-  onAuthLost,
-  saveToken,
-  type AuthNotice,
-} from "./auth.js";
-import { TokenGate } from "./TokenGate.js";
+import { initAuth } from "./auth.js";
 import { TreeView } from "./TreeView.js";
 import { RoundView } from "./RoundView.js";
 import { GuideView } from "./GuideView.js";
@@ -49,13 +42,10 @@ function isoTime(value: string | number | null): string | undefined {
 }
 
 export function App() {
-  // M8-ui4: 토큰이 없거나 401/재시작이면 입력 화면. #t= 는 initAuth 가 흡수·제거한다.
-  const [authNotice, setAuthNotice] = useState<AuthNotice | null>(
-    () => initAuth()?.notice ?? null,
-  );
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authEpoch, setAuthEpoch] = useState(0);
+  // M16-5: 옛 주소의 #t= 는 initAuth가 조용히 제거한다.
+  useEffect(() => {
+    initAuth();
+  }, []);
   const [store, setStore] = useState<StoreInfo | null>(null);
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -76,21 +66,8 @@ export function App() {
     setFocus({ sessionId, nodeId, n: Date.now() });
   };
 
-  // 다른 화면(트리·실행·SSE)에서 먼저 401 이 나도 입력 화면으로 돌아간다.
-  useEffect(
-    () =>
-      onAuthLost(() => {
-        setStore(null);
-        setSessions(null);
-        setAuthNotice("unauthorized");
-      }),
-    [],
-  );
-
   useEffect(() => {
-    if (authNotice !== null) return;
     let alive = true;
-    setAuthBusy(true);
     (async () => {
       try {
         const s = await api.store();
@@ -101,55 +78,22 @@ export function App() {
         setError(null);
       } catch (e) {
         if (!alive) return;
-        if (e instanceof ApiError && (e.status === 401 || e.status === 429)) {
-          clearToken();
-          setStore(null);
-          setSessions(null);
-          setAuthNotice(e.status === 401 ? "unauthorized" : "none");
-          setAuthError(
-            e.status === 429
-              ? "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."
-              : null,
-          );
-        } else if (e instanceof ApiError) setError(e);
+        if (e instanceof ApiError) setError(e);
         else setError(new ApiError("?", 0));
-      } finally {
-        if (alive) setAuthBusy(false);
       }
     })();
     return () => {
       alive = false;
     };
-  }, [authNotice, authEpoch]);
-
-  const submitToken = (token: string) => {
-    saveToken(token);
-    setAuthError(null);
-    setAuthNotice(null);
-    setAuthEpoch((n) => n + 1);
-  };
+  }, []);
 
   const disconnect = () => {
-    clearToken();
     setStore(null);
     setSessions(null);
     setError(null);
-    setAuthError(null);
     setPicked(null);
-    setAuthNotice("none");
-    setAuthEpoch((n) => n + 1);
   };
 
-  if (authNotice !== null) {
-    return (
-      <TokenGate
-        notice={authNotice}
-        busy={authBusy}
-        error={authError}
-        onSubmit={submitToken}
-      />
-    );
-  }
   if (error) {
     return (
       <main className="app-shell auth-shell">

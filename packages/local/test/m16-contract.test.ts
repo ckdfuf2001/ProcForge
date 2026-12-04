@@ -87,14 +87,11 @@ describe("M16 UI API 계약(HTTP)", () => {
     try {
       const call = async (
         path: string,
-        opts: { method?: string; body?: unknown; token?: boolean } = {},
+        opts: { method?: string; body?: unknown } = {},
       ) => {
         const res = await fetch(`${srv.url}${path}`, {
           method: opts.method ?? "GET",
-          headers: {
-            ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
-            ...(opts.token === false ? {} : { "x-procforge-token": srv.token }),
-          },
+          headers: opts.body !== undefined ? { "content-type": "application/json" } : {},
           ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
         });
         return { status: res.status, json: (await res.json()) as Record<string, unknown> };
@@ -178,14 +175,11 @@ describe("M16 UI API 계약(HTTP)", () => {
     try {
       const call = async (
         path: string,
-        opts: { method?: string; body?: unknown; token?: boolean } = {},
+        opts: { method?: string; body?: unknown } = {},
       ) => {
         const res = await fetch(`${srv.url}${path}`, {
           method: opts.method ?? "GET",
-          headers: {
-            ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
-            ...(opts.token === false ? {} : { "x-procforge-token": srv.token }),
-          },
+          headers: opts.body !== undefined ? { "content-type": "application/json" } : {},
           ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
         });
         return { status: res.status, json: (await res.json()) as Record<string, unknown> };
@@ -216,9 +210,7 @@ describe("M16 UI API 계약(HTTP)", () => {
           })
         ).status,
       ).toBe(409);
-      expect(
-        (await call("/api/procedures/m16-contract-err/assignees", { token: false })).status,
-      ).toBe(401);
+      expect((await call("/api/procedures/m16-contract-err/assignees")).status).toBe(200);
       expect(
         (
           await call(`/api/runs/${runId}/feedback`, { method: "POST", body: {} })

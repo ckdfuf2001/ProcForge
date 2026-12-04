@@ -23,7 +23,7 @@ async function visitRunTab(page: Page): Promise<void> {
       w.__cspViolations.push(e.violatedDirective);
     });
   });
-  await page.goto(`${h.ui.url}/#t=${h.ui.token}`);
+  await page.goto(`${h.ui.url}/`);
   await expect(page.getByRole("heading", { name: "Proof" })).toBeVisible();
   await page.locator("nav").getByRole("button", { name: "실행", exact: true }).click();
   await expect(page.getByRole("heading", { name: "실행", exact: true })).toBeVisible();

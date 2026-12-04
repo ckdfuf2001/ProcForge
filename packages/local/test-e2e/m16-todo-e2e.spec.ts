@@ -50,7 +50,7 @@ async function seed(h: Harness, name: string, opts: { leaves?: number; humanNode
 }
 
 async function visit(page: Page) {
-  await page.goto(`${h.ui.url}/#t=${h.ui.token}`);
+  await page.goto(`${h.ui.url}/`);
   await expect(page.getByRole("heading", { name: "Proof" })).toBeVisible();
   await page.locator("nav").getByRole("button", { name: "할 일" }).click();
   await expect(page.getByTestId("pf-todo-board")).toBeVisible();

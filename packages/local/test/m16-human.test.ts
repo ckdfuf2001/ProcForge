@@ -281,36 +281,22 @@ describe("M16-2 human 할 일", () => {
     expect(existsSync(join(pfdir, "runs", run.runId, "feedback"))).toBe(false);
   }, 60000);
 
-  it("⑪ 토큰 없이 PUT/feedback → 401, 파일 생성 0", async () => {
+  it("⑪ 토큰 없이 PUT assignees → 200, 저장값 확인", async () => {
     const app = await mkApp();
     await mkProcedure(app, "m16-no-token");
-    await app.saveAssignees({
-      procedure: "m16-no-token",
-      assignees: { "1.1": { kind: "human" } },
-    });
-    const run = await app.uiRun({ procedure: "m16-no-token", params: {} });
-    await waitStatus(run.runId, "suspended");
     const srv = await createUiServer({ app });
     try {
-      const fb = await fetch(`${srv.url}/api/runs/${run.runId}/nodes/1.1/feedback`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ verdict: "pass" }),
-      });
-      expect(fb.status).toBe(401);
       const put = await fetch(`${srv.url}/api/procedures/m16-no-token/assignees`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ assignees: { "1.1": { kind: "tool" } } }),
+        body: JSON.stringify({ assignees: { "1.1": { kind: "human" } } }),
       });
-      expect(put.status).toBe(401);
+      expect(put.status).toBe(200);
       expect(
         JSON.parse(
           readFileSync(join(pfdir, "procedures", "m16-no-token", "assignees.json"), "utf8"),
         ) as unknown,
       ).toEqual({ "1.1": { kind: "human" } });
-      expect(existsSync(join(pfdir, "runs", run.runId, "feedback"))).toBe(false);
-      expect(existsSync(join(pfdir, "procedures", "m16-approval-wait", "assignees.json"))).toBe(false);
     } finally {
       await srv.close();
     }

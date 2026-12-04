@@ -196,7 +196,6 @@ export type Harness = {
   fake: FakeOpenCode;
   ui: {
     url: string;
-    token: string;
     port: number;
     instance: string;
     close: () => Promise<void>;

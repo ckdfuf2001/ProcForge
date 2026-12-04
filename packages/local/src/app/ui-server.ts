@@ -4,7 +4,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize, sep } from "node:path";
@@ -65,7 +65,6 @@ export type UiApp = Pick<
 
 export type UiServer = {
   url: string;
-  token: string;
   port: number;
   /** M8-ui4: 서버 재시작 감지용 인스턴스 id (매 기동마다 새 값) */
   instance: string;
@@ -134,18 +133,6 @@ function sendAccepted(res: ServerResponse, v: unknown): void {
     "content-security-policy": cspOf(res),
   });
   res.end(JSON.stringify(v));
-}
-
-/** 토큰 비교 (길이 달라도 timingSafeEqual. 실패는 false) */
-function tokenOk(got: unknown, want: string): boolean {
-  if (typeof got !== "string" || got.length === 0) return false;
-  const a = Buffer.from(got, "utf8");
-  const b = Buffer.from(want, "utf8");
-  if (a.length !== b.length) {
-    timingSafeEqual(b, b);
-    return false;
-  }
-  return timingSafeEqual(a, b);
 }
 
 /** 브라우저 열기 (best-effort. 실패해도 서버는 유지) */
@@ -308,22 +295,8 @@ export async function createUiServer(opts: {
   /** M11-ui-presence: 같은 저장소를 쓰는 다른 UI가 있으면 stderr 경고. 생략 시 검사 안 함. */
   procforgeDir?: string;
 }): Promise<UiServer> {
-  const token = randomBytes(32).toString("hex");
-  // M8-ui4: 매 기동마다 다른 값. SPA 가 sessionStorage 의 이전 값과 비교해 재시작을 안다.
+  // M16-5: 토큰 생성·저장 제거. instance는 재시작 감지용으로만 유지한다.
   const instance = randomBytes(8).toString("hex");
-  // M8-ui4: 401 분당 상한 (IP 단위 고정 창). 초과분은 429.
-  const UNAUTHORIZED_PER_MINUTE = 30;
-  const unauthorized = new Map<string, { start: number; count: number }>();
-  const bumpUnauthorized = (ip: string): number => {
-    const now = Date.now();
-    const cur = unauthorized.get(ip);
-    if (!cur || now - cur.start >= 60_000) {
-      unauthorized.set(ip, { start: now, count: 1 });
-      return 1;
-    }
-    cur.count += 1;
-    return cur.count;
-  };
   // M7-ui2: 세션 이벤트 hub (App.getEventsPage 폴러 1개를 구독자들에 공유).
   const runSubs = new Map<string, number>();
   const hub = new SessionEventHub({
@@ -418,17 +391,7 @@ export async function createUiServer(opts: {
           err(res, 404, "not found");
           return;
         }
-        // M8-ui4: /api/* 만 토큰 필수. SPA 정적 파일은 위에서 무토큰으로 나간다.
-        // 쿼리 토큰은 받지 않는다 (헤더만). 401 이 분당 상한을 넘으면 429.
-        if (url.pathname.startsWith("/api/") && !tokenOk(req.headers["x-procforge-token"], token)) {
-          const ip = req.socket.remoteAddress ?? "unknown";
-          if (bumpUnauthorized(ip) > UNAUTHORIZED_PER_MINUTE) {
-            err(res, 429, "too many unauthorized attempts");
-            return;
-          }
-          err(res, 401, "unauthorized");
-          return;
-        }
+        // M16-5: 토큰 검사 제거. Host/Origin 403만 유지한다.
         // M10-entry-fix: 읽기 전용 모드 — GET/HEAD과 명시 허용 목록만 통과,
         // 나머지 쓰기는 4xx로 거부한다.
         // 허용: 전체 조회(GET/HEAD) + 미리보기(POST preview-edit, 읽기 전용).
@@ -1176,7 +1139,6 @@ export async function createUiServer(opts: {
   const stopPresence = opts.procforgeDir !== undefined ? startUiPresence(opts.procforgeDir) : undefined;
     return {
       url: `http://127.0.0.1:${port}`,
-      token,
       port,
       instance,
     subscriberCount: (sid) => hub.count(sid),

@@ -1286,3 +1286,4 @@ argv: [...]}` 고정. runner는 run fs에서 직접 실행해 stdout을 golden�
 ## M16
 
 - [M16-2-human] human 할 일은 도구를 실행하지 않으므로 `approvalHash` 승인 대상에서 면제한다(도구 미실행). 대기는 `need_human`으로 별도 분기하고, 피드백 파일로 통과/반려를 결정한다. 반려는 취소가 아니라 그 할 일 `fail`, run `failed`. `agent` 담당은 M16-6 어댑터 전까지 시작 시 거부. 대기 중 취소는 그 할 일에 `node_end cancelled`를 남긴다. 같은 노드 중복 제출은 conflict, 동시 실행 상한(3)은 그대로 적용한다.
+- [M16-5] 토큰 인증 제거(사용성 우선). Host/Origin 403·127.0.0.1 유지. 보안 재검토는 M17 이후.
