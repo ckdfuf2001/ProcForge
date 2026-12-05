@@ -248,7 +248,7 @@ describe("M10-model PROOF_REDRAFT_MODEL (가짜 OpenCode)", () => {
       const before = draftsCount();
       const r = await fetch(`${srv.url}/api/drafts`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ procedure: "m10-md", request: "표에 합계 행 추가" }),
       });
       expect(r.status).toBe(400);

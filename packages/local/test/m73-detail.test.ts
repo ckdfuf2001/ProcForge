@@ -112,7 +112,7 @@ describe("M7-ui3 산출물 API", () => {
     try {
       // M7-ui3-a: 경로는 attemptId+idx로만 (클라가 경로를 보내지 않는다).
       const url = `${srv.url}/api/sessions/${sid}/nodes/1.1/artifacts/${attempt.id}/0`;
-      const r = await fetch(url, { headers: { "x-procforge-token": srv.token } });
+      const r = await fetch(url);
       expect(r.status).toBe(200);
       expect(r.headers.get("content-type")).toContain("text/plain");
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
@@ -123,11 +123,8 @@ describe("M7-ui3 산출물 API", () => {
       // 경로 탈출 시도 (attemptId 슬롯에 경로를 넣는다)
       const esc = await fetch(
         `${srv.url}/api/sessions/${sid}/nodes/1.1/artifacts/..%2f..%2f..%2fsession.json/0`,
-        { headers: { "x-procforge-token": srv.token } },
       );
       expect([400, 404]).toContain(esc.status);
-      // 토큰 없으면 401
-      expect((await fetch(url)).status).toBe(401);
     } finally {
       await srv.close();
     }
@@ -139,9 +136,7 @@ describe("M7-ui3 상세 API", () => {
     const { app, sid } = await started();
     const srv = await createUiServer({ app });
     try {
-      const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.2`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+      const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.2`);
       const body = (await r.json()) as {
         detail: { nodeId: string; goal: string };
         events: { nodeIds: string[] }[];

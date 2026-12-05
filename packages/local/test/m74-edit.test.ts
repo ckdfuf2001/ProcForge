@@ -45,12 +45,11 @@ async function started() {
   return { app, sid: s.sessionId };
 }
 
-function json(srv: { url: string; token: string }, path: string, body: unknown) {
+function json(srv: { url: string }, path: string, body: unknown) {
   return fetch(`${srv.url}${path}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-procforge-token": srv.token,
     },
     body: JSON.stringify(body),
   });
@@ -73,13 +72,13 @@ const appProxy = new Proxy(
     },
   },
 ) as unknown as { close: () => void };
-let sharedPromise: Promise<{ url: string; token: string }> | null = null;
+let sharedPromise: Promise<{ url: string }> | null = null;
 let sharedClose: (() => void) | null = null;
-function sharedServer(app: unknown): Promise<{ url: string; token: string }> {
+function sharedServer(app: unknown): Promise<{ url: string }> {
   currentApp = app as Record<string, unknown>;
   sharedPromise ??= createUiServer({ app: appProxy }).then((s) => {
     sharedClose = s.close;
-    return { url: s.url, token: s.token };
+    return { url: s.url };
   });
   return sharedPromise;
 }
@@ -186,14 +185,11 @@ describe("M7-ui4 UI 쓰기 API", () => {
       const rev = (await app.readSession(sid)).revision;
       // 1) GET으로는 못 쓴다
       expect(
-        (await fetch(`${srv.url}/api/sessions/${sid}/edit-node`, {
-          headers: { "x-procforge-token": srv.token },
-        })).status,
+        (await fetch(`${srv.url}/api/sessions/${sid}/edit-node`)).status,
       ).toBe(404);
       // 2) content-type 없으면 415
       const noCt = await fetch(`${srv.url}/api/sessions/${sid}/edit-node`, {
         method: "POST",
-        headers: { "x-procforge-token": srv.token },
         body: "{}",
       });
       expect(noCt.status).toBe(415);
@@ -320,7 +316,6 @@ describe("M7-ui4 UI 쓰기 API", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-procforge-token": srv.token,
         },
         body: big,
       });
@@ -346,7 +341,6 @@ describe("M7-ui4 UI 쓰기 API", () => {
         path: `/api/sessions/${sid}/edit-node`,
         headers: {
           "content-type": "application/json",
-          "x-procforge-token": srv.token,
         },
         // content-length 없이 2.5MB 를 쪼개서 보낸다 (chunked)
         chunks: 40,
@@ -366,32 +360,31 @@ describe("M7-ui4 UI 쓰기 API", () => {
     const srv = await sharedServer(app);
     try {
       const url = `${srv.url}/api/sessions/${sid}/edit-node`;
-      const tok = { "x-procforge-token": srv.token };
       const body = JSON.stringify({ nodeId: "1.1", goal: "g", expectedRevision: 0 });
       // application/json 뒤에 매개변수가 붙어도 허용 (charset 등)
       const withParam = await fetch(url, {
         method: "POST",
-        headers: { ...tok, "content-type": "application/json; charset=utf-8" },
+        headers: { "content-type": "application/json; charset=utf-8" },
         body,
       });
       expect(withParam.status).not.toBe(415);
       // 대문자도 받아야 한다 (media type은 대소문자 무관)
       const upper = await fetch(url, {
         method: "POST",
-        headers: { ...tok, "content-type": "APPLICATION/JSON" },
+        headers: { "content-type": "APPLICATION/JSON" },
         body,
       });
       expect(upper.status).not.toBe(415);
       // application/json을 "포함"만 하는 타입은 415
       for (const ct of ["text/json", "application/jsonx", "application/json-patch+json"]) {
-        const r = await fetch(url, { method: "POST", headers: { ...tok, "content-type": ct }, body });
+        const r = await fetch(url, { method: "POST", headers: { "content-type": ct }, body });
         expect(r.status).toBe(415);
       }
       // 배열·문자열·깨진 JSON은 400
       for (const raw of ["[]", '"x"', "not json", "{"]) {
         const r = await fetch(url, {
           method: "POST",
-          headers: { ...tok, "content-type": "application/json" },
+          headers: { "content-type": "application/json" },
           body: raw,
         });
         expect(r.status).toBe(400);

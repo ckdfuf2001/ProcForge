@@ -240,7 +240,7 @@ describe("M16-2 human 할 일", () => {
     try {
       const res = await fetch(`${srv.url}/api/runs/${run.runId}/nodes/1.1/feedback`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ verdict: "pass", text: "http" }),
       });
       expect(res.status).toBe(200);

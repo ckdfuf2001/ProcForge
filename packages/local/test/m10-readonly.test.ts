@@ -40,7 +40,7 @@ function writeProcDoc(): string {
 async function postJson(path: string, body: unknown): Promise<{ status: number }> {
   const r = await fetch(`${srv.url}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   return { status: r.status };

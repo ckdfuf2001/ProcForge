@@ -37,13 +37,13 @@ const appProxy = new Proxy(
     },
   },
 ) as never;
-let sharedPromise: Promise<{ url: string; token: string }> | null = null;
+let sharedPromise: Promise<{ url: string }> | null = null;
 let sharedClose: (() => void) | null = null;
-function sharedServer(app: unknown): Promise<{ url: string; token: string }> {
+function sharedServer(app: unknown): Promise<{ url: string }> {
   currentApp = app as Record<string, unknown>;
   sharedPromise ??= createUiServer({ app: appProxy }).then((s) => {
     sharedClose = s.close;
-    return { url: s.url, token: s.token };
+    return { url: s.url };
   });
   return sharedPromise;
 }
@@ -252,7 +252,7 @@ describe("M7-5-i approved 는 명시해야 한다", () => {
     const srv = await sharedServer(app);
     const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.1/approve`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         approvalHash: info.approvalHash,
         expectedRevision: (await app.readSession(sid)).revision,

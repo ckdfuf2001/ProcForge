@@ -401,8 +401,8 @@ describe("M16-1 노드 할 일 기록/API", () => {
       const res = await fetch(`${srv.url}/api/runs`, {
         method: "POST",
         headers: {
-          "content-type": "application/json",
-          "x-procforge-token": srv.token,
+    "content-type": "application/json",
+
         },
         body: JSON.stringify({
           procedure: "m16-http-human",

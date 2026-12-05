@@ -14,7 +14,7 @@ useTmpCleanup();
 
 
 // M7-1/ui2: ui 서버 — 보안 3종·세션 목록 계약·pairings·저장소 경고·정적 서빙·
-// SSE(순서·재개·heartbeat·구독 정리·상한 429·쿼리 토큰 401)·React 빌드 XSS.
+// SSE(순서·재개·heartbeat·구독 정리·구독 상한 429)·React 빌드 XSS.
 
 let root: string;
 let pfdir: string;
@@ -145,7 +145,7 @@ type SseStream = {
 
 function openSse(
   url: string,
-  opts: { token?: string; lastEventId?: number } = {},
+  opts: { lastEventId?: number } = {},
 ): SseStream {
   const ctrl = new AbortController();
   const stream: SseStream = {
@@ -159,7 +159,6 @@ function openSse(
   stream.ready = (async () => {
     const res = await fetch(url, {
       headers: {
-        ...(opts.token ? { "x-procforge-token": opts.token } : {}),
         ...(opts.lastEventId !== undefined
           ? { "last-event-id": String(opts.lastEventId) }
           : {}),
@@ -187,7 +186,7 @@ function openSse(
 
 async function readSse(
   url: string,
-  opts: { token?: string; lastEventId?: number; ms?: number } = {},
+  opts: { lastEventId?: number; ms?: number } = {},
 ): Promise<{ status: number; text: string }> {
   const s = openSse(url, opts);
   await s.ready;
@@ -198,17 +197,10 @@ async function readSse(
 }
 
 describe("M7-1 ui-server 보안", () => {
-  it("토큰 없음·불일치 → 401, 정상 토큰 → 200", async () => {
+  it("세션 목록 200", async () => {
     const srv = await stubServer();
     try {
-      expect((await fetch(`${srv.url}/api/sessions`)).status).toBe(401);
-      expect(
-        (await fetch(`${srv.url}/api/sessions`, { headers: { "x-procforge-token": "x" } }))
-          .status,
-      ).toBe(401);
-      const r = await fetch(`${srv.url}/api/sessions`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+      const r = await fetch(`${srv.url}/api/sessions`);
       expect(r.status).toBe(200);
       expect(((await r.json()) as { sessions: unknown[] }).sessions).toHaveLength(1);
     } finally {
@@ -216,7 +208,7 @@ describe("M7-1 ui-server 보안", () => {
     }
   });
 
-  it("M8-ui4: 정적 파일 무토큰·/api 토큰, 인스턴스 meta 주입", async () => {
+  it("정적 파일·인스턴스 meta 주입", async () => {
     writeFileSync(
       join(emptyDir, "index.html"),
       "<html><head><title>x</title></head><body></body></html>",
@@ -231,53 +223,14 @@ describe("M7-1 ui-server 보안", () => {
       expect(await html.text()).toContain(
         `<meta name="pf-instance" content="${srv.instance}">`,
       );
-      // SPA 정적 경로는 토큰 없이도 401 이 아니다.
+      // SPA 정적 경로도 정상 서빙된다.
       const asset = await fetch(`${srv.url}/assets/nope.js`);
-      expect(asset.status).not.toBe(401);
-      expect((await fetch(`${srv.url}/api/sessions`)).status).toBe(401);
+      expect(asset.status).toBe(200);
     } finally {
       await srv.close();
     }
   });
 
-  it("M8-ui4: 401 분당 상한 초과 → 429 (정상 토큰은 계속 200)", async () => {
-    const srv = await stubServer();
-    try {
-      let last = 0;
-      for (let i = 0; i < 31; i++) {
-        last = (
-          await fetch(`${srv.url}/api/sessions`, {
-            headers: { "x-procforge-token": "bad" },
-          })
-        ).status;
-      }
-      expect(last).toBe(429);
-      expect(
-        (
-          await fetch(`${srv.url}/api/sessions`, {
-            headers: { "x-procforge-token": srv.token },
-          })
-        ).status,
-      ).toBe(200);
-    } finally {
-      await srv.close();
-    }
-  });
-
-  it("SSE도 쿼리 토큰으로는 안 된다 (헤더 필수)", async () => {
-    const srv = await stubServer([mkEvent(1, "1.1")]);
-    try {
-      const noToken = await readSse(`${srv.url}/api/sessions/ses/events`, { ms: 150 });
-      expect(noToken.status).toBe(401);
-      // ?t= 쿼리로 시도해도 401 (쿼리 토큰 금지).
-      const query = await readSse(`${srv.url}/api/sessions/ses/events?t=${srv.token}`, {
-        ms: 150,
-      });
-      expect(query.status).toBe(401);
-    } finally {
-      await srv.close();
-    }
-  });
 });
 
 describe("M7-ui2 SSE", () => {
@@ -285,8 +238,7 @@ describe("M7-ui2 SSE", () => {
     const srv = await stubServer([mkEvent(1, "1.1"), mkEvent(2, "1.2")]);
     try {
       const r = await readSse(`${srv.url}/api/sessions/ses/events`, {
-        token: srv.token,
-        ms: 1200,
+                ms: 1200,
       });
       expect(r.status).toBe(200);
       expect(r.text).toContain("id: 1");
@@ -304,8 +256,7 @@ describe("M7-ui2 SSE", () => {
     const srv = await stubServer([mkEvent(1, "1.1"), mkEvent(2, "1.2"), mkEvent(3, "1.3")]);
     try {
       const r = await readSse(`${srv.url}/api/sessions/ses/events`, {
-        token: srv.token,
-        lastEventId: 2,
+                lastEventId: 2,
         ms: 1200,
       });
       expect(r.text).toContain("id: 3");
@@ -320,11 +271,9 @@ describe("M7-ui2 SSE", () => {
     const srv = await stubServer([mkEvent(1, "1.1")]);
     try {
       const a = openSse(`${srv.url}/api/sessions/ses/events`, {
-        token: srv.token,
-      });
+              });
       const b = openSse(`${srv.url}/api/sessions/ses/events`, {
-        token: srv.token,
-      });
+              });
       await Promise.all([a.ready, b.ready]);
       for (let i = 0; i < 40 && srv.subscriberCount("ses") < 2; i++) {
         await new Promise((r) => setTimeout(r, 25));
@@ -348,8 +297,7 @@ describe("M7-ui2 SSE", () => {
       const open: SseStream[] = [];
       for (let i = 0; i < 8; i++) {
         const s = openSse(`${srv.url}/api/sessions/ses/events`, {
-          token: srv.token,
-        });
+                  });
         open.push(s);
         await s.ready;
       }
@@ -359,8 +307,7 @@ describe("M7-ui2 SSE", () => {
       }
       expect(srv.subscriberCount("ses")).toBe(8);
       const over = await readSse(`${srv.url}/api/sessions/ses/events`, {
-        token: srv.token,
-        ms: 50,
+                ms: 50,
       });
       expect(over.status).toBe(429);
       for (const s of open) s.stop();
@@ -375,8 +322,7 @@ describe("M7-ui2 트리 API", () => {
     const srv = await stubServer();
     try {
       const r = await fetch(`${srv.url}/api/sessions/ses1/tree`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+              });
       const body = (await r.json()) as {
         nodes: {
           nodes: {
@@ -402,23 +348,20 @@ describe("M7-1 ui-server API", () => {
     try {
       const store = (await (
         await fetch(`${srv.url}/api/store`, {
-          headers: { "x-procforge-token": srv.token },
-        })
+                  })
       ).json()) as { storeDir: string; duplicateWarning: string | null };
       expect(store.storeDir).toBe(pfdir);
       expect(store.duplicateWarning).toBeNull();
       mkdirSync(join(root, ".procforge", "sessions", "s1"), { recursive: true });
       const store2 = (await (
         await fetch(`${srv.url}/api/store`, {
-          headers: { "x-procforge-token": srv.token },
-        })
+                  })
       ).json()) as { duplicateWarning: string | null };
       expect(typeof store2.duplicateWarning).toBe("string");
       savePairing(pfdir, "oc-9", "pf-9");
       const p = (await (
         await fetch(`${srv.url}/api/pairings`, {
-          headers: { "x-procforge-token": srv.token },
-        })
+                  })
       ).json()) as { pairs: Record<string, { pfSessionId: string }> };
       expect(p.pairs["oc-9"].pfSessionId).toBe("pf-9");
     } finally {
@@ -444,7 +387,7 @@ describe("M7-1 정적 서빙 (React 빌드)", () => {
     return d;
   }
 
-  it("빌드 산출물 서빙 + API는 토큰 필요 + 상위 탈출 차단", async () => {
+  it("빌드 산출물 서빙 + 상위 탈출 차단", async () => {
     const d = dist();
     const srv = await createUiServer({
       app: makeStubApp() as unknown as ProcForgeApp,
@@ -456,10 +399,9 @@ describe("M7-1 정적 서빙 (React 빌드)", () => {
       const html = await idx.text();
       expect(html).toContain('<div id="root"></div>');
       expect(idx.headers.get("content-security-policy")).toContain("script-src 'self'");
-      // 스크립트는 토큰 없이 서빙되지만 데이터는 안 나간다.
+      // 스크립트는 서빙되고 상위 탈출은 차단된다.
       const trav = await fetch(`${srv.url}/..%2f..%2fsecret`);
       expect(await trav.text()).toContain("root");
-      expect((await fetch(`${srv.url}/api/sessions`)).status).toBe(401);
     } finally {
       await srv.close();
     }
@@ -486,8 +428,7 @@ describe("M7-1 정적 서빙 (React 빌드)", () => {
         expect(await js.text()).not.toContain("innerHTML");
       }
       const r = await fetch(`${srv.url}/api/sessions`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+              });
       expect(r.headers.get("content-security-policy")).toContain(
         "frame-ancestors 'none'",
       );

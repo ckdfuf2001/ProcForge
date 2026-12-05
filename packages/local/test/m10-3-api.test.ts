@@ -36,7 +36,6 @@ afterEach(async () => {
 function h() {
   return {
     "content-type": "application/json",
-    "x-procforge-token": srv.token,
   };
 }
 
@@ -107,14 +106,12 @@ describe("M10-3-api", () => {
   it("② GET similar: 정상은 목록, limit 문자은 400", async () => {
     writeProcedure("m10-mem", [DOC_NODE("1", "월간보고서 쓰기")]);
     const ok = await fetch(`${srv.url}/api/procedures/similar?query=`, {
-      headers: { "x-procforge-token": srv.token },
-    });
+          });
     expect(ok.status).toBe(200);
     const body = (await ok.json()) as { procedures: { name: string }[] };
     expect(body.procedures.map((p) => p.name)).toContain("m10-mem");
     const bad = await fetch(`${srv.url}/api/procedures/similar?limit=abc`, {
-      headers: { "x-procforge-token": srv.token },
-    });
+          });
     expect(bad.status).toBe(400);
   });
 
@@ -131,13 +128,11 @@ describe("M10-3-api", () => {
       at: new Date(0).toISOString(),
     });
     const ok = await fetch(`${srv.url}/api/drafts/d1`, {
-      headers: { "x-procforge-token": srv.token },
-    });
+          });
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as { procedure: string }).procedure).toBe("m10-rd");
     const missing = await fetch(`${srv.url}/api/drafts/nope`, {
-      headers: { "x-procforge-token": srv.token },
-    });
+          });
     expect(missing.status).toBe(404);
   });
 

@@ -141,7 +141,7 @@ describe("M7-5-4 실행 결과 API", () => {
     await waitStatus(run.runId, "done");
     const srv = await createUiServer({ app });
     try {
-      const h = { "x-procforge-token": srv.token };
+      const h = {};
       const p = (await (await fetch(`${srv.url}/api/procedures`, { headers: h })).json()) as {
         procedures: { name: string }[];
       };
@@ -197,7 +197,7 @@ describe("M7-5-4 승인 wildcard 명시 선택", () => {
     const srv = await createUiServer({ app });
     try {
       const base = `${srv.url}/api/sessions/${sid}/nodes/1.1/approve`;
-      const h = { "x-procforge-token": srv.token, "content-type": "application/json" };
+      const h = { "content-type": "application/json" };
       const body = {
         approvalHash: info.approvalHash,
         approved: true,

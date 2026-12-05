@@ -14,7 +14,7 @@ useTmpCleanup();
 
 // M10-entry: POST /api/drafts 202 비동기 (가짜 OpenCode 서버).
 // ① 202→ready+원본 무손상 ② tools 비활성 ③ URL 미설정 4xx+파일 없음
-// ④ 토큰 없음 401 ⑤ session.error→failed+재시도 0회.
+// ⑤ session.error→failed+재시도 0회.
 
 type FakeMode = { responseText: string } | { sessionError: string };
 
@@ -151,16 +151,16 @@ function mkApp(withSignal: boolean): void {
   });
 }
 
-async function apiAuthed(path: string, init?: RequestInit): Promise<Response> {
+async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${srv.url}${path}`, {
     ...init,
-    headers: { ...(init?.headers as Record<string, string> ?? {}), "x-procforge-token": srv.token },
+    headers: { ...(init?.headers as Record<string, string> ?? {}) },
   });
 }
 
 async function waitDraft(draftId: string): Promise<{ status: string }> {
   for (let i = 0; i < 150; i++) {
-    const r = await apiAuthed(`/api/drafts/${draftId}`);
+    const r = await apiFetch(`/api/drafts/${draftId}`);
     const d = (await r.json()) as { status: string };
     if (d.status !== "pending") return d;
     await new Promise((r2) => setTimeout(r2, 200));
@@ -195,7 +195,7 @@ describe("M10-entry POST /api/drafts", () => {
     await startSrv(true);
     const raw = writeProcDoc();
     const hash = createHash("sha256").update(raw, "utf8").digest("hex");
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "합계 행 추가" }),
@@ -226,7 +226,7 @@ describe("M10-entry POST /api/drafts", () => {
     mode = { responseText: JSON.stringify({ ops: [] }) };
     await startSrv(true);
     writeProcDoc();
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "req" }),
@@ -243,7 +243,7 @@ describe("M10-entry POST /api/drafts", () => {
     await startSrv(false);
     writeProcDoc();
     const before = existsSync(join(pfdir, "drafts")) ? readdirSync(join(pfdir, "drafts")).length : 0;
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "req" }),
@@ -254,22 +254,11 @@ describe("M10-entry POST /api/drafts", () => {
     expect(after).toBe(before);
   });
 
-  it("④ 토큰이 없으면 거부", async () => {
-    await startSrv(true);
-    writeProcDoc();
-    const r = await fetch(`${srv.url}/api/drafts`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ procedure: "memo", request: "req" }),
-    });
-    expect(r.status).toBe(401);
-  });
-
   it("⑤ session.error면 failed, 재시도 0회", async () => {
     mode = { sessionError: "boom" };
     await startSrv(true);
     writeProcDoc();
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "req" }),
@@ -285,7 +274,7 @@ describe("M10-entry POST /api/drafts", () => {
     mode = { responseText: JSON.stringify({ ops: [] }) };
     await startSrv(true, true);
     writeProcDoc();
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "req" }),
@@ -369,7 +358,7 @@ describe("M10-entry POST /api/drafts", () => {
     const s = await app.start({ request: "r", toolCatalog: CAT });
     const before = await app.getEventsPage({ sessionId: s.sessionId, afterRevision: 0 });
     expect(before.events.length).toBe(0);
-    const r = await apiAuthed("/api/drafts", {
+    const r = await apiFetch("/api/drafts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ procedure: "memo", request: "req", sessionId: s.sessionId }),

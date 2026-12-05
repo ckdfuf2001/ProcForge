@@ -96,13 +96,13 @@ async function withScriptNode() {
 /** M7-5-2: 파일당 서버 1개 (Windows loopback ephemeral 포트 고갈 방지) */
 let currentApp: Record<string, unknown> | null = null;
 const appProxy = new Proxy({}, { get: (_t, k) => { const a = currentApp; if (!a) throw new Error("currentApp 미설정"); const v = a[k as string]; return typeof v === "function" ? v.bind(a) : v; } }) as never;
-let sharedPromise: Promise<{ url: string; token: string }> | null = null;
+let sharedPromise: Promise<{ url: string }> | null = null;
 let sharedClose: (() => void) | null = null;
-function sharedServer(app: unknown): Promise<{ url: string; token: string }> {
+function sharedServer(app: unknown): Promise<{ url: string }> {
   currentApp = app as Record<string, unknown>;
   sharedPromise ??= createUiServer({ app: appProxy }).then((s) => {
     sharedClose = s.close;
-    return { url: s.url, token: s.token };
+    return { url: s.url };
   });
   return sharedPromise;
 }
@@ -146,7 +146,7 @@ describe("M7 5-2 승인 POST", () => {
     try {
       const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.1/approve`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           approvalHash: "0".repeat(64),
           approved: true,
@@ -158,7 +158,7 @@ describe("M7 5-2 승인 POST", () => {
       const fresh = await app.uiApprovalInfo({ sessionId: sid, nodeId: "1.1" });
       const ok = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.1/approve`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           approvalHash: fresh.approvalHash,
           approved: true,
@@ -179,7 +179,7 @@ describe("M7 5-2 승인 POST", () => {
     try {
       const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.1/approve`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ approved: true, expectedRevision: 0 }),
       });
       expect(r.status).toBe(400);
@@ -228,8 +228,7 @@ describe("M7 5-3 CSP nonce", () => {
     const { app, sid } = await withScriptNode();
     const srv = await sharedServer(app);
     const r = await fetch(`${srv.url}/api/sessions/${sid}/nodes/1.1`, {
-      headers: { "x-procforge-token": srv.token },
-    });
+          });
     const csp = String(r.headers.get("content-security-policy"));
     expect(csp).toContain("style-src 'self' 'nonce-");
     expect(csp).not.toContain("unsafe-inline");

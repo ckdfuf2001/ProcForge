@@ -126,7 +126,7 @@ describe("M9-3-3 lessons 자동 구획 갱신", () => {
     try {
       const res = await fetch(`${srv.url}/api/procedures/rf4/lessons/refresh`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: "{}",
       });
       expect(res.status).toBe(200);
@@ -134,7 +134,7 @@ describe("M9-3-3 lessons 자동 구획 갱신", () => {
       expect(body).toEqual({ procedure: "rf4", lines: 2 });
       const missing = await fetch(`${srv.url}/api/procedures/no-such-proc/lessons/refresh`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: "{}",
       });
       expect(missing.status).toBe(400);
@@ -175,7 +175,7 @@ describe("M9-3-3 lessons 자동 구획 갱신", () => {
       for (const bad of ["..%2Fx", "procedures%2Fx"]) {
         const res = await fetch(`${srv.url}/api/procedures/${bad}/lessons/refresh`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+          headers: { "content-type": "application/json" },
           body: "{}",
         });
         expect(res.status).toBe(400);

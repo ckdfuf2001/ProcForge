@@ -175,8 +175,7 @@ describe("M11-1 절차서별 진행률", () => {
     const srv = await createUiServer({ app: newApp(), staticDir: emptyDir });
     try {
       const res = await fetch(`${srv.url}/api/procedures/progress`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+              });
       expect(res.status).toBe(200);
       const body = (await res.json()) as { name: string }[];
       expect(body.map((r) => r.name)).toEqual(["m11pa", "m11pz"]);

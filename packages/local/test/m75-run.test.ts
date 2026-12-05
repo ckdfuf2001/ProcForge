@@ -163,7 +163,7 @@ describe("M7 5-1 실행 기록 = runs/<runId>, 세션 TTL 무관", () => {
     try {
       const r = await fetch(`${srv.url}/api/runs`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ procedure: "demo", params: { month: "2026-10" } }),
       });
       expect(r.status).toBe(200);
@@ -173,7 +173,7 @@ describe("M7 5-1 실행 기록 = runs/<runId>, 세션 TTL 무관", () => {
       // 주입 키는 HTTP에서도 400
       const bad = await fetch(`${srv.url}/api/runs`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ procedure: "demo", params: { month: "x" }, out: "C:\\x" }),
       });
       expect(bad.status).toBe(400);

@@ -163,7 +163,7 @@ describe("M7-ui4-i serverVersion·timeoutMs는 서버 설정/조회값만", () =
       ]) {
         const r = await fetch(`${srv.url}/api/sessions/${sid}/advise-and-signal`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+          headers: { "content-type": "application/json" },
           body: JSON.stringify({
             nodeId: "1",
             text: "x",
@@ -243,7 +243,7 @@ describe("M7-ui4 저장 보존 (신호 실패와 무관)", () => {
     try {
       const r = await fetch(`${srv.url}/api/sessions/${sid}/advise-and-signal`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-procforge-token": srv.token },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           nodeId: "1",
           text: "HN 제목 빼라",

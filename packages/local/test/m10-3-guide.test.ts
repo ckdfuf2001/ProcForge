@@ -40,12 +40,11 @@ afterEach(async () => {
 function h() {
   return {
     "content-type": "application/json",
-    "x-procforge-token": srv.token,
   };
 }
 
 async function getJson(path: string): Promise<{ status: number; body: unknown }> {
-  const r = await fetch(`${srv.url}${path}`, { headers: { "x-procforge-token": srv.token } });
+  const r = await fetch(`${srv.url}${path}`);
   return { status: r.status, body: await r.json() };
 }
 

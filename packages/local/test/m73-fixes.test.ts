@@ -65,7 +65,7 @@ describe("M7-ui3-a 산출물 경로", () => {
     const srv = await createUiServer({ app });
     try {
       const url = `${srv.url}/api/sessions/${sid}/nodes/1.1/artifacts/${attempt.id}/0`;
-      const r = await fetch(url, { headers: { "x-procforge-token": srv.token } });
+      const r = await fetch(url);
       expect(r.status).toBe(200);
       expect(r.headers.get("content-type")).toContain("text/plain");
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
@@ -86,7 +86,7 @@ describe("M7-ui3-a 산출물 경로", () => {
     const { app, sid, attempt } = await withArtifact();
     const srv = await createUiServer({ app });
     try {
-      const H = { "x-procforge-token": srv.token };
+      const H = {};
       const base = `${srv.url}/api/sessions`;
       // 1) sid 경로 탈출
       const esc1 = await fetch(`${base}/%2e%2e%2f%2e%2e/nodes/1.1/artifacts/${attempt.id}/0`, {
@@ -203,8 +203,7 @@ describe("M7-ui3-d 노드 이력", () => {
     const srv = await createUiServer({ app });
     try {
       const r = await fetch(`${srv.url}/api/sessions/${s.sessionId}/nodes/1`, {
-        headers: { "x-procforge-token": srv.token },
-      });
+              });
       const body = (await r.json()) as { events: { revision: number; nodeIds: string[] }[] };
       expect(body.events).toHaveLength(200);
       // 오래된 것부터 자르면 마지막 사건이 사라진다 — 최신 200이어야 한다
