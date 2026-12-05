@@ -51,6 +51,8 @@ export type RunOptions = {
   agentBaseUrl?: string;
   agentFetch?: typeof fetch;
   agentPollMs?: number;
+  /** M16-6: 타임아웃 테스트용 기본값 재정의(노드 timeoutMs가 우선) */
+  agentTimeoutMs?: number;
 };
 
 export type NodeResultStatus =
@@ -73,6 +75,8 @@ export type NodeResult = {
   detail?: string;
   /** map 항목 실패 인덱스 (M5.5-1) */
   failedItems?: number[];
+  /** M16-6: agent 성공 출력 */
+  output?: { text: string; sessionId: string };
   durationMs: number;
 };
 

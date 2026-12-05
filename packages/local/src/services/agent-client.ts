@@ -22,6 +22,7 @@ export class AgentFailure extends Error {
     super(message);
     this.name = "AgentFailure";
     this.kind = kind;
+    if (kind === "cancelled") Object.assign(this, { code: "cancelled" });
   }
 }
 

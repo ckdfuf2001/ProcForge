@@ -380,9 +380,9 @@ describe("M16-1 노드 할 일 기록/API", () => {
         msg: /map\/until 노드/,
       },
       {
-        name: "m16-bad-agent",
+        name: "m16-agent-ref",
         overrides: { "1.1": { kind: "agent", name: "build" } },
-        msg: /agent 담당은 아직 지원하지 않음\(M16-6\)/,
+        msg: /agent 담당자는 다른 노드가 참조하는 노드/,
       },
     ];
     for (const c of badCases) {

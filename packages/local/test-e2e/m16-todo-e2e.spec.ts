@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { test, expect, type Page } from "@playwright/test";
 import { setup, seedSlowProcedure, CATALOG, TOOL, type Harness } from "./harness.js";
 import { cleanRegisteredTmp } from "@proof/shared/tmp.js";
@@ -185,4 +186,40 @@ test("⑦ runId 가드: 이력 run 빠른 전환에서 이전 트리가 남지 �
   await page.waitForTimeout(3500);
   await expect(nodeRow(page, "1.3")).toBeVisible({ timeout: 1000 });
   await expect(page.getByTestId("pf-todo-progress")).toContainText("3/3 (100%)");
+});
+
+test("⑧ agent 배지 선택(가짜 opencode 서버)", async ({ page }) => {
+  const fake = createServer((req, res) => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (p === "/agent") return res.end(JSON.stringify([{ name: "build" }]));
+    if (p === "/session") return res.end(JSON.stringify({ id: "ses-e2e" }));
+    if (p === "/session/status") return res.end(JSON.stringify({}));
+    if (p === "/session/ses-e2e/message" && req.method === "POST") return res.end("{}");
+    if (p === "/session/ses-e2e/message") {
+      return res.end(JSON.stringify([
+        { info: { role: "assistant" }, parts: [{ type: "text", text: "done" }] },
+      ]));
+    }
+    return res.end("{}");
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
+  const port = (fake.address() as { port: number }).port;
+  try {
+    h = await setup({ agentBaseUrl: `http://127.0.0.1:${port}` });
+    await seed(h, "todo-agent");
+    await h.app.saveAssignees({
+      procedure: "todo-agent",
+      assignees: { "1.1": { kind: "agent", name: "build" } },
+    });
+    await visit(page);
+    await choose(page, "todo-agent");
+    await expect(page.getByTestId("pf-todo-agent")).toHaveValue("build", { timeout: 15000 });
+    await page.getByTestId("pf-todo-agent").selectOption("build");
+    await page.getByTestId("pf-todo-start").click();
+    await expect(nodeRow(page, "1.1")).toBeVisible({ timeout: 15000 });
+    await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee")).toContainText("build");
+  } finally {
+    await new Promise<void>((r) => fake.close(() => r()));
+  }
 });

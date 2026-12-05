@@ -1255,15 +1255,6 @@ async function execNodeInner(
   if (assignee.kind === "agent") {
     const name = assignee.name ?? "";
     // 승인: human과 달리 agent는 실제 작업을 하므로 approvalHash 게이트를 그대로 적용한다.
-    if (mode === "live" && !opts.unattended && !(opts.approvedNodeIds ?? []).includes(n.id)) {
-      return {
-        nodeId: n.id,
-        status: "suspended",
-        failedConstraints: [],
-        detail: "need_approval",
-        durationMs: Date.now() - start,
-      };
-    }
     if (mode === "live" && opts.unattended) {
       const gate = requireUnattendedApproval(
         opts,
@@ -1277,6 +1268,15 @@ async function execNodeInner(
       );
       if (gate) return gate;
     }
+    if (mode === "live" && !opts.unattended && !(opts.approvedNodeIds ?? []).includes(n.id)) {
+      return {
+        nodeId: n.id,
+        status: "suspended",
+        failedConstraints: [],
+        detail: "need_approval",
+        durationMs: Date.now() - start,
+      };
+    }
     const prompt = `노드 ${n.id}: ${n.goal}${
       Object.keys(params).length > 0 ? `\n입력: ${JSON.stringify(params)}` : ""
     }`;
@@ -1287,7 +1287,8 @@ async function execNodeInner(
         ...(opts.agentBaseUrl ? { baseUrl: opts.agentBaseUrl } : {}),
         ...(opts.agentFetch ? { fetchImpl: opts.agentFetch } : {}),
         ...(opts.agentPollMs !== undefined ? { pollMs: opts.agentPollMs } : {}),
-        timeoutMs: (n as { timeoutMs?: number }).timeoutMs ?? AGENT_TIMEOUT_MS,
+        timeoutMs:
+          (n as { timeoutMs?: number }).timeoutMs ?? opts.agentTimeoutMs ?? AGENT_TIMEOUT_MS,
         isCancelled: opts.isRunCancelled,
         onSession: (sid) =>
           appendRunLog(opts.procforgeDir, runId, {
@@ -1301,6 +1302,7 @@ async function execNodeInner(
         nodeId: n.id,
         status: "pass",
         failedConstraints: [],
+        output: { text: r.text, sessionId: r.sessionId },
         durationMs: Date.now() - start,
       };
     } catch (e) {

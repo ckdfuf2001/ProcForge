@@ -214,17 +214,22 @@ describe("M16-2 human 할 일", () => {
     expect((await app.listRunNodes({ runId: run.runId })).nodes.find((n) => n.nodeId === "1.1")?.status).toBe("waiting");
   }, 60000);
 
-  it("⑦ agent 담당 → 시작 거부(메시지 일치)", async () => {
-    const app = await mkApp();
+  it("⑦ agent 담당 → 시작 허용(주입된 어댑터 사용)", async () => {
+    const { client } = testStack(pfdir);
+    const app = new ProcForgeApp({
+      core: client,
+      procforgeDir: pfdir,
+      projectRoot: root,
+      agent: { baseUrl: "http://127.0.0.1:1", fetchImpl: fetch, pollMs: 5 },
+    });
     await mkProcedure(app, "m16-human-agent");
-    writeFileSync(
-      join(pfdir, "procedures", "m16-human-agent", "assignees.json"),
-      JSON.stringify({ "1.1": { kind: "agent", name: "build" } }),
-      "utf8",
-    );
-    await expect(app.uiRun({ procedure: "m16-human-agent", params: {} })).rejects.toThrow(
-      /agent 담당은 아직 지원하지 않음\(M16-6\)/,
-    );
+    await app.saveAssignees({
+      procedure: "m16-human-agent",
+      assignees: { "1.1": { kind: "agent", name: "build" } },
+    });
+    const started = await app.uiRun({ procedure: "m16-human-agent", params: {} });
+    expect(started.runId).toBeTruthy();
+    expect(started.sessionId).toBeTruthy();
   }, 60000);
 
   it("⑧ HTTP 경유 feedback 1회(실제 라우트)", async () => {

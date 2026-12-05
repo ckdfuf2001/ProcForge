@@ -115,6 +115,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [history, setHistory] = useState<RunRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [agentNames, setAgentNames] = useState<string[]>([]);
+  const [agentSelected, setAgentSelected] = useState("");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
@@ -133,6 +134,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   useEffect(() => {
     void api.agents().then((r) => {
       setAgentNames(r.agents.map((a) => a.name));
+      setAgentSelected((cur) => cur || r.agents[0]?.name || "");
       setAgentReason(r.reason);
     }).catch((e: unknown) => setAgentReason(String(e)));
   }, [api]);
@@ -203,8 +205,8 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
     setOverrides((cur) => {
       const now = cur[nodeId]?.kind ?? "tool";
       if (now === "tool") return { ...cur, [nodeId]: { kind: "human" } };
-      if (now === "human" && agentNames.length > 0) {
-        return { ...cur, [nodeId]: { kind: "agent", name: agentNames[0] } };
+      if (now === "human" && agentSelected) {
+        return { ...cur, [nodeId]: { kind: "agent", name: agentSelected } };
       }
       return { ...cur, [nodeId]: { kind: "tool" } };
     });
@@ -242,6 +244,18 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
         >
           {procedures.map((p) => (
             <option key={p.name} value={p.name}>{p.name}</option>
+          ))}
+        </select>
+        <select
+          data-testid="pf-todo-agent"
+          aria-label="에이전트"
+          value={agentSelected}
+          disabled={agentNames.length === 0}
+          title={agentNames.length === 0 ? agentReason : undefined}
+          onChange={(e) => setAgentSelected(e.target.value)}
+        >
+          {agentNames.map((name) => (
+            <option key={name} value={name}>{name}</option>
           ))}
         </select>
         <button type="button" data-testid="pf-todo-start" disabled={busy || !selected} onClick={() => void start()}>
@@ -306,8 +320,8 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
               depth={0}
               disabled={Boolean(runId)}
               override={overrides[n.nodeId]}
-              agentName={agentNames[0]}
-              agentReason={agentReason}
+          agentName={agentSelected}
+          agentReason={agentReason}
               onToggle={toggleAssignee}
               onFeedback={(id, verdict, text) => void submitFeedback(id, verdict, text)}
             />

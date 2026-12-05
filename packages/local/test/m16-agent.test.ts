@@ -1,0 +1,268 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createServer, type Server } from "node:http";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ProcForgeApp } from "../src/app/app.js";
+import { runSession } from "../src/runner/run.js";
+import { testStack } from "./client-mode.js";
+import { readRunLog } from "../src/services/run-log.js";
+import { makeTmp } from "@proof/shared/tmp.js";
+import { useTmpCleanup } from "./tmp-hooks.js";
+
+useTmpCleanup();
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const COUNT_SERVER = resolve(__dirname, "fixtures/human-count-mcp/server.mjs");
+const CAT = [
+  { server: "human-count", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
+];
+
+type ServerMode = "ok" | "fail" | "hang" | "cancel" | "noagent";
+let root: string;
+let pfdir: string;
+let server: Server | null = null;
+let base = "";
+let mode: ServerMode = "ok";
+let calls: string[] = [];
+let aborts = 0;
+let cancelFlag = false;
+
+function startFake(): Promise<void> {
+  calls = [];
+  aborts = 0;
+  cancelFlag = false;
+  server = createServer((req, res) => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    calls.push(`${req.method} ${p}`);
+    const json = (v: unknown, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(v));
+    };
+    if (p === "/agent") {
+      if (mode === "noagent") return json({ error: "down" }, 500);
+      return json([{ name: "build", description: "builder" }]);
+    }
+    if (p === "/session" && req.method === "POST") return json({ id: "ses-agent-1" });
+    if (p === "/session/ses-agent-1/message" && req.method === "POST") {
+      if (mode === "fail") return json({ error: "boom" }, 500);
+      return json({});
+    }
+    if (p === "/session/ses-agent-1/message") {
+      return json([
+        { info: { role: "user" }, parts: [] },
+        { info: { role: "assistant" }, parts: [{ type: "text", text: "agent done" }] },
+      ]);
+    }
+    if (p === "/session/ses-agent-1/abort") {
+      aborts += 1;
+      return json({});
+    }
+    if (p === "/session/status") {
+      if (mode === "hang" || mode === "cancel") {
+        return json({ "ses-agent-1": { type: "busy" } });
+      }
+      return json({});
+    }
+    return json({ error: "not found" }, 404);
+  });
+  return new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+}
+
+beforeEach(async () => {
+  root = makeTmp("pf-agent-");
+  pfdir = join(root, ".procforge");
+  mkdirSync(pfdir, { recursive: true });
+  writeFileSync(
+    join(root, "opencode.json"),
+    JSON.stringify({ mcp: { "human-count": { type: "local", command: ["node", COUNT_SERVER, join(root, "calls.log")] } } }),
+    "utf8",
+  );
+  mode = "ok";
+  await startFake();
+  const addr = server!.address();
+  if (!addr || typeof addr === "string") throw new Error("fake listen 실패");
+  base = `http://127.0.0.1:${addr.port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((r) => server!.close(() => r()));
+  server = null;
+});
+
+function mkApp(): ProcForgeApp {
+  const { client } = testStack(pfdir);
+  return new ProcForgeApp({
+    core: client,
+    procforgeDir: pfdir,
+    projectRoot: root,
+    agent: { baseUrl: base, fetchImpl: fetch, pollMs: 5 },
+  });
+}
+
+async function seed(app: ProcForgeApp, name: string, ref = false): Promise<string> {
+  const started = await app.core.pfStart({
+    request: "agent",
+    toolCatalog: CAT as never,
+    params: {},
+  });
+  const sid = started.session.id;
+  await app.core.pfResolve({
+    sessionId: sid,
+    nodeId: "1",
+    decision: "split",
+    children: [{ goal: "a" }, { goal: "b", ...(ref ? { dependsOn: ["1.1"] } : {}) }],
+  });
+  for (const id of ["1.1", "1.2"]) {
+    await app.core.pfReport({
+      sessionId: sid,
+      nodeId: id,
+      tool: { server: "human-count", name: "echo" },
+      args: {},
+      resultSummary: "ok",
+      selfVerdict: "pass",
+      selfReason: "ok",
+    });
+    await app.core.pfResolve({
+      sessionId: sid,
+      nodeId: id,
+      decision: "leaf",
+      tool: { server: "human-count", name: "echo" },
+      argSpecs: {},
+    });
+  }
+  await app.finalize({ sessionId: sid, name });
+  return sid;
+}
+
+async function run(sid: string, name: string, opts: { approved?: boolean; timeoutMs?: number } = {}) {
+  const runId = `agent-${name}-${Math.floor(Math.random() * 1e9)}`;
+  mkdirSync(join(pfdir, "runs", runId), { recursive: true });
+  writeFileSync(
+    join(pfdir, "runs", runId, "assignees.json"),
+    JSON.stringify({ "1.1": { kind: "agent", name: "build" } }),
+    "utf8",
+  );
+  return runSession({
+    procforgeDir: pfdir,
+    projectRoot: root,
+    sessionId: sid,
+    mode: "live",
+    runId,
+    procedure: name,
+    ...(opts.approved === false ? {} : { approvedNodeIds: ["1.1", "1.2"] }),
+    agentBaseUrl: base,
+    agentFetch: fetch,
+    agentPollMs: 5,
+    ...(opts.timeoutMs !== undefined ? { agentTimeoutMs: opts.timeoutMs } : {}),
+    isRunCancelled: () => cancelFlag,
+  });
+}
+
+describe("M16-6 agent 담당", () => {
+  it("① 성공이면 pass + output.text + log에 세션 줄", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-ok");
+    const rep = await run(sid, "agent-ok");
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("pass");
+    expect(r.output?.text).toBe("agent done");
+    expect(r.output?.sessionId).toBe("ses-agent-1");
+    const text = readFileSync(join(pfdir, "runs", rep.runId, "report.json"), "utf8");
+    expect(text).toContain("ses-agent-1");
+    const logs = readRunLog(pfdir, rep.runId).map((e) => e.message);
+    expect(logs).toContain("agent 세션: ses-agent-1");
+  }, 30000);
+
+  it("② 서버가 500이면 fail 'agent 실패'", async () => {
+    mode = "fail";
+    const app = mkApp();
+    const sid = await seed(app, "agent-fail");
+    const rep = await run(sid, "agent-fail");
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toContain("agent 실패");
+  }, 30000);
+
+  it("③ 타임아웃이면 abort 1회 + fail 'agent 타임아웃'", async () => {
+    mode = "hang";
+    const app = mkApp();
+    const sid = await seed(app, "agent-timeout");
+    const rep = await run(sid, "agent-timeout", { timeoutMs: 60 });
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toBe("agent 타임아웃");
+    expect(aborts).toBe(1);
+  }, 30000);
+
+  it("④ 실행 중 취소하면 abort 1회 + node_end cancelled", async () => {
+    mode = "cancel";
+    cancelFlag = true;
+    const app = mkApp();
+    const sid = await seed(app, "agent-cancel");
+    const rep = await run(sid, "agent-cancel");
+    expect(aborts).toBe(1);
+    const logs = readRunLog(pfdir, rep.runId).map((e) => e.message);
+    expect(logs.some((m) => m.includes('"kind":"node_end"') && m.includes('"status":"cancelled"'))).toBe(true);
+  }, 30000);
+
+  it("⑤ 서버 연결 불가면 fail, 메시지 단언", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-down");
+    const runId = `agent-down-${Math.floor(Math.random() * 1e9)}`;
+    mkdirSync(join(pfdir, "runs", runId), { recursive: true });
+    writeFileSync(
+      join(pfdir, "runs", runId, "assignees.json"),
+      JSON.stringify({ "1.1": { kind: "agent", name: "build" } }),
+      "utf8",
+    );
+    const rep = await runSession({
+      procforgeDir: pfdir,
+      projectRoot: root,
+      sessionId: sid,
+      mode: "live",
+      runId,
+      procedure: "agent-down",
+      approvedNodeIds: ["1.1", "1.2"],
+      agentBaseUrl: "http://127.0.0.1:1",
+      agentFetch: fetch,
+      agentPollMs: 5,
+    });
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toContain("agent 실패:");
+  }, 30000);
+
+  it("⑥ 승인 안 된 agent 노드는 게이트에서 멈추고 가짜 서버 호출 0회", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-gate");
+    const before = calls.length;
+    const rep = await run(sid, "agent-gate", { approved: false });
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("suspended");
+    expect(r.detail).toBe("need_approval");
+    expect(calls.length).toBe(before);
+  }, 30000);
+
+  it("⑦ GET /api/agents 정상과 실패(빈 배열 + reason)", async () => {
+    const app = mkApp();
+    expect(await app.listAgents()).toEqual({ agents: [{ name: "build" }] });
+    mode = "noagent";
+    const failed = await app.listAgents();
+    expect(failed.agents).toEqual([]);
+    expect(failed.reason).toContain("agent 목록 실패");
+  }, 30000);
+
+  it("⑧ 참조 제한 위반은 검증 오류", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-ref", true);
+    await expect(
+      app.uiRun({
+        procedure: "agent-ref",
+        params: {},
+        assigneeOverrides: { "1.1": { kind: "agent", name: "build" } },
+      }),
+    ).rejects.toThrow(/agent 담당자는 다른 노드가 참조하는 노드/);
+    expect(sid).toBeTruthy();
+  }, 30000);
+});
