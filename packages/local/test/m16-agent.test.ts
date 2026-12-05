@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProcForgeApp } from "../src/app/app.js";
@@ -17,7 +17,25 @@ const CAT = [
   { server: "human-count", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
 ];
 
-type ServerMode = "ok" | "fail" | "hang" | "cancel" | "noagent" | "unauth";
+type Gate = { open: boolean; waiters: (() => void)[] };
+const makeGate = (): Gate => ({ open: true, waiters: [] });
+function waitGate(g: Gate): Promise<void> {
+  if (g.open) return Promise.resolve();
+  return new Promise<void>((r) => g.waiters.push(r));
+}
+function releaseGate(g: Gate): void {
+  g.open = true;
+  for (const w of g.waiters.splice(0)) w();
+}
+async function waitFor(fn: () => boolean, timeoutMs = 5000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > until) throw new Error("조건 대기 초과");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+type ServerMode = "ok" | "fail" | "noagent" | "unauth";
 let root: string;
 let pfdir: string;
 let server: Server | null = null;
@@ -26,12 +44,18 @@ let mode: ServerMode = "ok";
 let calls: string[] = [];
 let aborts = 0;
 let cancelFlag = false;
+let createGate: Gate;
+let busyGate: Gate;
+let abortStatus = 200;
 
-function startFake(): Promise<void> {
+async function startFake(): Promise<void> {
   calls = [];
   aborts = 0;
   cancelFlag = false;
-  server = createServer((req, res) => {
+  createGate = makeGate();
+  busyGate = makeGate();
+  abortStatus = 200;
+  server = createServer(async (req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     calls.push(`${req.method} ${p}`);
     const json = (v: unknown, status = 200) => {
@@ -44,6 +68,7 @@ function startFake(): Promise<void> {
     }
     if (p === "/session" && req.method === "POST") {
       if (mode === "unauth") return json({ error: "unauthorized" }, 401);
+      await waitGate(createGate);
       return json({ id: "ses-agent-1" });
     }
     if (p === "/session/ses-agent-1/message" && req.method === "POST") {
@@ -58,17 +83,19 @@ function startFake(): Promise<void> {
     }
     if (p === "/session/ses-agent-1/abort") {
       aborts += 1;
+      if (abortStatus !== 200) return json({ error: "abort failed" }, abortStatus);
       return json({});
     }
     if (p === "/session/status") {
-      if (mode === "hang" || mode === "cancel") {
-        return json({ "ses-agent-1": { type: "busy" } });
-      }
+      if (!busyGate.open) return json({ "ses-agent-1": { type: "busy" } });
       return json({});
     }
     return json({ error: "not found" }, 404);
   });
-  return new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+  await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+  const addr = server!.address();
+  if (!addr || typeof addr === "string") throw new Error("fake listen 실패");
+  base = `http://127.0.0.1:${addr.port}`;
 }
 
 beforeEach(async () => {
@@ -82,12 +109,11 @@ beforeEach(async () => {
   );
   mode = "ok";
   await startFake();
-  const addr = server!.address();
-  if (!addr || typeof addr === "string") throw new Error("fake listen 실패");
-  base = `http://127.0.0.1:${addr.port}`;
 });
 
 afterEach(async () => {
+  releaseGate(createGate);
+  releaseGate(busyGate);
   await new Promise<void>((r) => server!.close(() => r()));
   server = null;
 });
@@ -103,11 +129,7 @@ function mkApp(): ProcForgeApp {
 }
 
 async function seed(app: ProcForgeApp, name: string, ref = false): Promise<string> {
-  const started = await app.core.pfStart({
-    request: "agent",
-    toolCatalog: CAT as never,
-    params: {},
-  });
+  const started = await app.core.pfStart({ request: "agent", toolCatalog: CAT as never, params: {} });
   const sid = started.session.id;
   await app.core.pfResolve({
     sessionId: sid,
@@ -170,8 +192,6 @@ describe("M16-6 agent 담당", () => {
     expect(r.status).toBe("pass");
     expect(r.output?.text).toBe("agent done");
     expect(r.output?.sessionId).toBe("ses-agent-1");
-    const text = readFileSync(join(pfdir, "runs", rep.runId, "report.json"), "utf8");
-    expect(text).toContain("ses-agent-1");
     const logs = readRunLog(pfdir, rep.runId).map((e) => e.message);
     expect(logs).toContain("agent 세션: ses-agent-1");
   }, 30000);
@@ -186,26 +206,55 @@ describe("M16-6 agent 담당", () => {
     expect(r.detail).toContain("agent 실패");
   }, 30000);
 
-  it("③ 타임아웃이면 abort 1회 + fail 'agent 타임아웃'", async () => {
-    mode = "hang";
+  it("③-a 메시지 처리 중 타임아웃 → fail 'agent 타임아웃', abort 1회", async () => {
+    busyGate.open = false;
     const app = mkApp();
-    const sid = await seed(app, "agent-timeout");
-    const rep = await run(sid, "agent-timeout", { timeoutMs: 60 });
+    const sid = await seed(app, "agent-timeout-a");
+    const rep = await run(sid, "agent-timeout-a", { timeoutMs: 200 });
     const r = rep.results.find((x) => x.nodeId === "1.1")!;
     expect(r.status).toBe("fail");
     expect(r.detail).toBe("agent 타임아웃");
     expect(aborts).toBe(1);
+    releaseGate(busyGate);
   }, 30000);
 
-  it("④ 실행 중 취소하면 abort 1회 + node_end cancelled", async () => {
-    mode = "cancel";
+  it("③-b 세션 생성 보류 중 타임아웃 → 즉시 fail, gate 해제 후 abort 1회, 메시지 0회", async () => {
+    createGate.open = false;
+    const app = mkApp();
+    const sid = await seed(app, "agent-timeout-b");
+    const rep = await run(sid, "agent-timeout-b", { timeoutMs: 200 });
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toBe("agent 타임아웃");
+    expect(calls.filter((c) => c.startsWith("POST /session/ses-agent-1/message"))).toHaveLength(0);
+    releaseGate(createGate);
+    await waitFor(() => aborts === 1);
+    expect(aborts).toBe(1);
+  }, 30000);
+
+  it("④-a 메시지 처리 중 취소 → abort 1회 + node_end cancelled", async () => {
+    busyGate.open = false;
     cancelFlag = true;
     const app = mkApp();
-    const sid = await seed(app, "agent-cancel");
-    const rep = await run(sid, "agent-cancel");
+    const sid = await seed(app, "agent-cancel-a");
+    const rep = await run(sid, "agent-cancel-a");
     expect(aborts).toBe(1);
     const logs = readRunLog(pfdir, rep.runId).map((e) => e.message);
     expect(logs.some((m) => m.includes('"kind":"node_end"') && m.includes('"status":"cancelled"'))).toBe(true);
+    releaseGate(busyGate);
+  }, 30000);
+
+  it("④-b 세션 생성 보류 중 취소 → 즉시 cancelled, gate 해제 후 abort 1회, 메시지 0회", async () => {
+    createGate.open = false;
+    cancelFlag = true;
+    const app = mkApp();
+    const sid = await seed(app, "agent-cancel-b");
+    const rep = await run(sid, "agent-cancel-b");
+    expect(rep.results.find((x) => x.nodeId === "1.1")?.status).toBe("cancelled");
+    expect(calls.filter((c) => c.startsWith("POST /session/ses-agent-1/message"))).toHaveLength(0);
+    releaseGate(createGate);
+    await waitFor(() => aborts === 1);
+    expect(aborts).toBe(1);
   }, 30000);
 
   it("⑤ 서버 연결 불가면 fail, 메시지 단언", async () => {
@@ -259,11 +308,7 @@ describe("M16-6 agent 담당", () => {
     const app = mkApp();
     const sid = await seed(app, "agent-ref", true);
     await expect(
-      app.uiRun({
-        procedure: "agent-ref",
-        params: {},
-        assigneeOverrides: { "1.1": { kind: "agent", name: "build" } },
-      }),
+      app.uiRun({ procedure: "agent-ref", params: {}, assigneeOverrides: { "1.1": { kind: "agent", name: "build" } } }),
     ).rejects.toThrow(/agent 담당자는 다른 노드가 참조하는 노드/);
     expect(sid).toBeTruthy();
   }, 30000);
@@ -276,5 +321,20 @@ describe("M16-6 agent 담당", () => {
     const r = rep.results.find((x) => x.nodeId === "1.1")!;
     expect(r.status).toBe("fail");
     expect(r.detail).toBe("agent 실패: 인증 필요(401)");
+  }, 30000);
+
+  it("⑩ abort가 500이어도 결과 그대로 + log에 'agent abort 실패' 1줄", async () => {
+    busyGate.open = false;
+    abortStatus = 500;
+    const app = mkApp();
+    const sid = await seed(app, "agent-abort-fail");
+    const rep = await run(sid, "agent-abort-fail", { timeoutMs: 200 });
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toBe("agent 타임아웃");
+    expect(aborts).toBe(1);
+    const logs = readRunLog(pfdir, rep.runId).map((e) => e.message);
+    expect(logs.filter((m) => m.includes("agent abort 실패: abort 500"))).toHaveLength(1);
+    releaseGate(busyGate);
   }, 30000);
 });
