@@ -218,7 +218,7 @@ export async function restartUi(h: Harness): Promise<void> {
   });
 }
 
-export async function setup(opts: { fakeMode?: FakeMode; redraftText?: string } = {}): Promise<Harness> {
+export async function setup(opts: { fakeMode?: FakeMode; redraftText?: string; agentBaseUrl?: string } = {}): Promise<Harness> {
   const root = makeTmp("pf-e2e-");
   const pfdir = join(root, ".procforge");
   mkdirSync(pfdir, { recursive: true });
@@ -235,6 +235,7 @@ export async function setup(opts: { fakeMode?: FakeMode; redraftText?: string } 
     procforgeDir: pfdir,
     projectRoot: root,
     signal: { baseUrl: fake.baseUrl, mode: "b", timeoutMs: 2500 },
+    ...(opts.agentBaseUrl ? { agent: { baseUrl: opts.agentBaseUrl, pollMs: 20 } } : {}),
   });
   const ui = await createUiServer({ app, pollMs: 40, heartbeatMs: 5000 });
   return {

@@ -119,6 +119,7 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
         method: "POST",
         body: JSON.stringify({ verdict, ...(text !== undefined ? { text } : {}) }),
       }),
+    agents: () => request<{ agents: { name: string }[]; reason?: string }>("/agents"),
     getAssignees: (procedure: string) =>
       request<Record<string, TodoAssignee>>(`/procedures/${enc(procedure)}/assignees`),
     putAssignees: (procedure: string, assignees: Record<string, TodoAssignee>) =>

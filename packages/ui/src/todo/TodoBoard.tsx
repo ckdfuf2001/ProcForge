@@ -24,6 +24,8 @@ function NodeRow({
   depth,
   disabled,
   override,
+  agentName,
+  agentReason,
   onToggle,
   onFeedback,
 }: {
@@ -31,6 +33,8 @@ function NodeRow({
   depth: number;
   disabled: boolean;
   override: TodoAssignee | undefined;
+  agentName?: string;
+  agentReason?: string;
   onToggle: (id: string) => void;
   onFeedback: (id: string, verdict: "pass" | "reject", text: string) => void;
 }) {
@@ -52,7 +56,8 @@ function NodeRow({
           type="button"
           className="pf-todo-badge"
           data-testid="pf-todo-assignee"
-          disabled={disabled || !node.isLeaf || Boolean(node.startedAt)}
+          disabled={disabled || !node.isLeaf || Boolean(node.startedAt) || (shown.kind === "agent" && !agentName)}
+          title={!agentName ? agentReason : `에이전트 ${agentName}`}
           onClick={() => onToggle(node.nodeId)}
         >
           {assigneeLabel(shown.kind, shown.name)}
@@ -86,6 +91,8 @@ function NodeRow({
           depth={depth + 1}
           disabled={disabled}
           override={override}
+          agentName={agentName}
+          agentReason={agentReason}
           onToggle={onToggle}
           onFeedback={onFeedback}
         />
@@ -107,6 +114,8 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [view, setView] = useState<TodoView | null>(null);
   const [history, setHistory] = useState<RunRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [agentNames, setAgentNames] = useState<string[]>([]);
+  const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   const setRunId = (id: string | null) => {
@@ -119,6 +128,13 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       setProcedures(r.procedures);
       setSelected((p) => p || r.procedures[0]?.name || "");
     }).catch((e: unknown) => setError(String(e)));
+  }, [api]);
+
+  useEffect(() => {
+    void api.agents().then((r) => {
+      setAgentNames(r.agents.map((a) => a.name));
+      setAgentReason(r.reason);
+    }).catch((e: unknown) => setAgentReason(String(e)));
   }, [api]);
 
   const refreshNodes = async (id: string) => {
@@ -184,10 +200,14 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   };
 
   const toggleAssignee = (nodeId: string) => {
-    setOverrides((cur) => ({
-      ...cur,
-      [nodeId]: cur[nodeId]?.kind === "human" ? { kind: "tool" } : { kind: "human" },
-    }));
+    setOverrides((cur) => {
+      const now = cur[nodeId]?.kind ?? "tool";
+      if (now === "tool") return { ...cur, [nodeId]: { kind: "human" } };
+      if (now === "human" && agentNames.length > 0) {
+        return { ...cur, [nodeId]: { kind: "agent", name: agentNames[0] } };
+      }
+      return { ...cur, [nodeId]: { kind: "tool" } };
+    });
   };
 
   const submitFeedback = async (nodeId: string, verdict: "pass" | "reject", text: string) => {
@@ -286,6 +306,8 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
               depth={0}
               disabled={Boolean(runId)}
               override={overrides[n.nodeId]}
+              agentName={agentNames[0]}
+              agentReason={agentReason}
               onToggle={toggleAssignee}
               onFeedback={(id, verdict, text) => void submitFeedback(id, verdict, text)}
             />

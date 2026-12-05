@@ -66,6 +66,7 @@ import {
 import { runScript, describeRunError } from "./script-run.js";
 import type { CancelForceReason } from "./script-run.js";
 import { appendRunLog } from "../services/run-log.js";
+import { AgentFailure, AGENT_TIMEOUT_MS, runAgent } from "../services/agent-client.js";
 import { appendNodeLog, readNodeEvents, type NodeIteration } from "../services/node-log.js";
 import {
   inferPathRole,
@@ -1062,7 +1063,7 @@ function requireUnattendedApproval(
   tool: string,
   args: Record<string, unknown>,
   start: number,
-  kind: "external" | "script",
+  kind: "external" | "script" | "agent",
 ): NodeResult | null {
   // M5: live에서도 사람 승인 없이는 실행 금지. M5.5-4: 무인 실행은
   // approvals.json 일치 시 실행, 불일치 시 중단 대신 fail ["approval"].
@@ -1249,6 +1250,73 @@ async function execNodeInner(
       failedConstraints: [],
       durationMs: Date.now() - start,
     };
+  }
+  const assignee = resolveAssignee(opts.procforgeDir, runId, opts.procedure, n.id);
+  if (assignee.kind === "agent") {
+    const name = assignee.name ?? "";
+    // 승인: human과 달리 agent는 실제 작업을 하므로 approvalHash 게이트를 그대로 적용한다.
+    if (mode === "live" && !opts.unattended && !(opts.approvedNodeIds ?? []).includes(n.id)) {
+      return {
+        nodeId: n.id,
+        status: "suspended",
+        failedConstraints: [],
+        detail: "need_approval",
+        durationMs: Date.now() - start,
+      };
+    }
+    if (mode === "live" && opts.unattended) {
+      const gate = requireUnattendedApproval(
+        opts,
+        byId,
+        n,
+        "opencode",
+        name,
+        { prompt: n.goal },
+        start,
+        "agent",
+      );
+      if (gate) return gate;
+    }
+    const prompt = `노드 ${n.id}: ${n.goal}${
+      Object.keys(params).length > 0 ? `\n입력: ${JSON.stringify(params)}` : ""
+    }`;
+    try {
+      const r = await runAgent({
+        name,
+        prompt,
+        ...(opts.agentBaseUrl ? { baseUrl: opts.agentBaseUrl } : {}),
+        ...(opts.agentFetch ? { fetchImpl: opts.agentFetch } : {}),
+        ...(opts.agentPollMs !== undefined ? { pollMs: opts.agentPollMs } : {}),
+        timeoutMs: (n as { timeoutMs?: number }).timeoutMs ?? AGENT_TIMEOUT_MS,
+        isCancelled: opts.isRunCancelled,
+        onSession: (sid) =>
+          appendRunLog(opts.procforgeDir, runId, {
+            level: "info",
+            nodeId: n.id,
+            message: `agent 세션: ${sid}`,
+          }),
+      });
+      outputs.set(n.id, { verdict: "pass", text: r.text, sessionId: r.sessionId });
+      return {
+        nodeId: n.id,
+        status: "pass",
+        failedConstraints: [],
+        durationMs: Date.now() - start,
+      };
+    } catch (e) {
+      if (e instanceof AgentFailure && e.kind === "cancelled") throw e;
+      const detail =
+        e instanceof AgentFailure && e.kind === "timeout"
+          ? "agent 타임아웃"
+          : `agent 실패: ${e instanceof Error ? e.message.replace(/^agent 실패: /, "") : String(e)}`;
+      return {
+        nodeId: n.id,
+        status: "fail",
+        failedConstraints: [],
+        detail,
+        durationMs: Date.now() - start,
+      };
+    }
   }
   // M5.5-1: map 노드는 항목별 실행으로 분기
   if ((n as { kind?: string }).kind === "map") {

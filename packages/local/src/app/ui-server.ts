@@ -43,6 +43,7 @@ export type UiApp = Pick<
   | "listProcedures"
   | "listProcedureProgress"
   | "listActiveRuns"
+  | "listAgents"
   | "listRuns"
   | "listRunNodes"
   | "submitFeedback"
@@ -439,6 +440,11 @@ export async function createUiServer(opts: {
         // M11-2-ui: 실행 중 run 목록 (읽기 전용, 이 프로세스만).
         if (req.method === "GET" && url.pathname === "/api/runs/active") {
           send(res, await opts.app.listActiveRuns());
+          return;
+        }
+        // M16-6: opencode agent 목록 (실패 시 빈 배열 + reason).
+        if (req.method === "GET" && url.pathname === "/api/agents") {
+          send(res, await opts.app.listAgents());
           return;
         }
         // M16-1: 과거 run 목록 (이력 탭). limit 기본 50·상한 200, before 커서.

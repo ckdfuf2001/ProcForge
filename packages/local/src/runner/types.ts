@@ -47,6 +47,10 @@ export type RunOptions = {
   state?: Record<string, unknown>;
   /** 원격 core (M6-5. 지정 시 세션·노드를 가져와 로컬에 하이드레이트 후 실행) */
   core?: import("@proof/shared/core-client.js").CoreClient;
+  /** M16-6: agent 담당 호출 주입 (기본 상수 http://127.0.0.1:5552) */
+  agentBaseUrl?: string;
+  agentFetch?: typeof fetch;
+  agentPollMs?: number;
 };
 
 export type NodeResultStatus =

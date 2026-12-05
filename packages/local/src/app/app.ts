@@ -120,6 +120,7 @@ import {
   scopeWarnings,
   toHashable,
 } from "../services/approvals.js";
+import { listAgents as listOpencodeAgents } from "../services/agent-client.js";
 import { isDraftLockAlive } from "../services/draft-lock.js";
 import { appendEvent } from "../services/events-log.js";
 import { refreshLessons } from "../services/lessons-agg.js";
@@ -330,6 +331,12 @@ export type AppDeps = {  core: CoreClient;
    * 메모리상의 failed 뷰만 돌려준다. ui-server의 POST /api/drafts 게이트와 한 쌍이다.
    */
   readOnly?: boolean;
+  /** M16-6: agent 담당 호출 주입 (테스트는 가짜 HTTP 서버를 쓴다) */
+  agent?: {
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+    pollMs?: number;
+  };
 };
 
 /** M7-ui4-b/c: 신호 대상 (서버 설정에서만 온다) */
@@ -388,6 +395,7 @@ export class ProcForgeApp {
   private onWaitingPersisted: AppDeps["onWaitingPersisted"];
   private onBeforeProcedureSwap: AppDeps["onBeforeProcedureSwap"];
   private readonly readOnly: boolean;
+  private readonly agentDeps: NonNullable<AppDeps["agent"]>;
   /** M7-ui4: UI 연결 id (호출 귀속 기록용. 연결마다 1개) */
   private readonly uiConnectionId = `ui-${randomUUID()}`;
   private readonly signal: SignalTarget;
@@ -518,6 +526,7 @@ export class ProcForgeApp {
     this.onWaitingPersisted = deps.onWaitingPersisted;
     this.onBeforeProcedureSwap = deps.onBeforeProcedureSwap;
     this.readOnly = deps.readOnly === true;
+    this.agentDeps = deps.agent ?? {};
     // M7-ui4-b: 신호 대상은 여기서 한 번만 정한다.
     // M9-1-1: PROOF_OPENCODE_* 우선, PROCFORGE_OPENCODE_* 대체.
     const toolPrefix =
@@ -2306,6 +2315,9 @@ export class ProcForgeApp {
       changed: (a.changed as boolean | undefined) ?? false,
       // M6.1-2: 원격 core면 하이드레이트 후 실행 (inprocess는 동일 상태라 무해).
       core: this.core,
+      ...(this.agentDeps.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl } : {}),
+      ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
+      ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
     });
     const reportPath = join(
       this.procforgeDir,
@@ -3459,34 +3471,13 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           throw pfError("bad_request", `agent 담당자는 name(1~64자) 필수: ${nodeId}`);
         }
       }
-      if (v?.kind === "human") {
+      if (v?.kind === "human" || v?.kind === "agent") {
         if (node.kind === "map" || node.kind === "until") {
-          throw pfError("bad_request", `human 담당자는 map/until 노드에 지정할 수 없다: ${nodeId}`);
+          throw pfError("bad_request", `${v.kind} 담당자는 map/until 노드에 지정할 수 없다: ${nodeId}`);
         }
         if (referenced.has(nodeId)) {
-          throw pfError("bad_request", `human 담당자는 다른 노드가 참조하는 노드에 지정할 수 없다: ${nodeId}`);
+          throw pfError("bad_request", `${v.kind} 담당자는 다른 노드가 참조하는 노드에 지정할 수 없다: ${nodeId}`);
         }
-      }
-    }
-  }
-
-  /** M16-2: agent 담당은 M16-6 어댑터 전까지 시작 자체를 거부한다. */
-  private assertNoAgentAssignee(procedure: string, overrides: unknown): void {
-    const files = [join(this.procforgeDir, "procedures", procedure, "assignees.json")];
-    for (const file of files) {
-      try {
-        const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, { kind?: unknown }>;
-        if (Object.values(parsed).some((v) => v?.kind === "agent")) {
-          throw pfError("bad_request", "agent 담당은 아직 지원하지 않음(M16-6)");
-        }
-      } catch (e) {
-        if (e instanceof Error && e.message.includes("agent 담당은 아직 지원하지 않음")) throw e;
-      }
-    }
-    if (overrides && typeof overrides === "object") {
-      const values = Object.values(overrides as Record<string, { kind?: unknown }>);
-      if (values.some((v) => v?.kind === "agent")) {
-        throw pfError("bad_request", "agent 담당은 아직 지원하지 않음(M16-6)");
       }
     }
   }
@@ -3546,7 +3537,6 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       throw pfError("bad_request", `등록되지 않은 절차서입니다: ${ref}`);
     }
     this.validateAssigneeOverrides(overrides, doc.nodes);
-    this.assertNoAgentAssignee(ref, overrides);
     const params = (paramsArg ?? {}) as Record<string, string>;
     const declared = new Set(Object.keys(doc.params ?? {}));
     const unknownParams = Object.keys(params).filter((k) => !declared.has(k));
@@ -4012,7 +4002,6 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       throw pfError("bad_request", `등록되지 않은 절차서입니다: ${ref}`);
     }
     this.validateAssigneeOverrides(input.assignees, nodes);
-    this.assertNoAgentAssignee(ref, input.assignees);
     const dir = join(this.procforgeDir, "procedures", ref);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "assignees.json");
@@ -4028,6 +4017,14 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
    * M7-5-4: 실행 화면의 절차서 목록. `procedures/<name>/procedure.json` 만 읽는다
    * (손상된 항목은 목록에서 숨긴다 — 화면이 깨지지 않게).
    */
+  /** M16-6: opencode /agent 목록. 실패 시 빈 배열과 reason. */
+  async listAgents(): Promise<{ agents: { name: string }[]; reason?: string }> {
+    return listOpencodeAgents({
+      ...(this.agentDeps.baseUrl ? { baseUrl: this.agentDeps.baseUrl } : {}),
+      ...(this.agentDeps.fetchImpl ? { fetchImpl: this.agentDeps.fetchImpl } : {}),
+    });
+  }
+
   async listProcedures(): Promise<{
     procedures: {
       name: string;
@@ -5105,6 +5102,9 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       approvedNodeIds: st.approved,
       // M6.1-2: 원격 core면 하이드레이트 후 실행.
       core: this.core,
+      ...(this.agentDeps.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl } : {}),
+      ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
+      ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
       // M7-5-a: 실제 실행 중인 자식 pid 를 이 run 에 등록한다. 취소는 이 목록의
       // 트리를 죽인다 — 등록이 없으면 취소해도 프로세스가 산다.
       onScriptChild: (pid: number) => {
