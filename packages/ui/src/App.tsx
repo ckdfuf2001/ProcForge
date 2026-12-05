@@ -8,7 +8,6 @@ import {
   type NodeRow,
 } from "./api.js";
 import { TodoBoard } from "./todo/TodoBoard.js";
-import { initAuth } from "./auth.js";
 import { TreeView } from "./TreeView.js";
 import { RoundView } from "./RoundView.js";
 import { GuideView } from "./GuideView.js";
@@ -42,9 +41,10 @@ function isoTime(value: string | number | null): string | undefined {
 }
 
 export function App() {
-  // M16-5: 옛 주소의 #t= 는 initAuth가 조용히 제거한다.
   useEffect(() => {
-    initAuth();
+    if (location.hash.includes("#t=")) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   }, []);
   const [store, setStore] = useState<StoreInfo | null>(null);
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);

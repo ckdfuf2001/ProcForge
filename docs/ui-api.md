@@ -48,7 +48,7 @@
 - 설치: `@proof/ui`의 `exports`는 `.`(ES 라이브러리)와 `./style.css` 두 개다. React/React-DOM은 peer(`^19`)이므로 호스트가 제공한다.
 - 사용: `import { ProcForgeTodoPanel } from "@proof/ui"; import "@proof/ui/style.css";` 후 `<ProcForgeTodoPanel apiBase="/api/procforge" />`를 렌더한다. 단독 실행은 `apiBase="/api"`.
 - `apiBase`는 `/`로 시작하는 상대 경로만 허용하고 절대 URL은 오류로 거부한다. 토큰 헤더는 필요 없다.
-- 프록시 예시: 호스트 백엔드가 `/api/procforge/*`를 ProcForge ui-server `http://127.0.0.1:<port>/*`로 전달한다. 예: `/api/procforge/runs` → `http://127.0.0.1:<port>/runs`. Host/Origin은 프록시가 ui-server 쪽으로 다시 설정한다.
+- 프록시 경로 규칙: 호스트 백엔드는 `/api/procforge/X`를 ProcForge ui-server의 `/api/X`로 전달한다(`/api/procforge/runs` → `http://127.0.0.1:<port>/api/runs`). Host/Origin은 프록시가 ui-server 쪽으로 다시 설정한다.
 - CSS는 `pf-todo-` 접두사 범위만 쓴다(전역 셀렉터 0개).
 
 ## 참고

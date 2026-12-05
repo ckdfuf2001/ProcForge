@@ -1158,37 +1158,6 @@ a:hover {
   align-items: center;
   gap: 10px;
 }
-.token-panel {
-  display: grid;
-  gap: 14px;
-}
-.token-form {
-  display: grid;
-  gap: 8px;
-}
-.token-form label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.token-form input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-.token-form input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.token-note {
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 /* M10-3-ui: 진행률 바 (인라인 style 금지 — 5% 단위 클래스) */
 .progress-wrap {
   display: flex;
