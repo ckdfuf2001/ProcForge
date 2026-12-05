@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { readEnvPair } from "@proof/shared/env-compat.js";
 import { resolveStoreDir } from "./store-dir.js";
 
@@ -18,6 +18,8 @@ export type CliValues = {
   changed?: boolean;
   "procforge-dir"?: string;
   "project-root"?: string;
+  /** M16-U: 작업 폴더 (ui 명령용) */
+  dir?: string;
   redact?: boolean;
   "include-originals"?: boolean;
   out?: string;
@@ -59,6 +61,7 @@ export function parseCliArgs(argv: string[]): {
         changed: { type: "boolean", default: false },
         "procforge-dir": { type: "string" },
         "project-root": { type: "string" },
+        dir: { type: "string" },
         redact: { type: "boolean", default: false },
         "include-originals": { type: "boolean", default: false },
         out: { type: "string" },
@@ -109,16 +112,20 @@ export function resolveDirs(
   env: NodeJS.ProcessEnv,
 ): { projectRoot: string; procforgeDir: string } {
   const projectRoot = resolve(
-    // M9-1-1: PROOF_PROJECT_ROOT 우선, PROCFORGE_PROJECT_ROOT 대체.
-    values["project-root"] ?? readEnvPair(env as Record<string, string | undefined>, "PROOF_PROJECT_ROOT", "PROCFORGE_PROJECT_ROOT") ?? process.cwd(),
+    // M16-U: --dir 이 우선 (작업 폴더를 그대로 루트로 쓴다).
+    values.dir ??
+      // M9-1-1: PROOF_PROJECT_ROOT 옵션, PROCFORGE_PROJECT_ROOT 대체.
+      values["project-root"] ?? readEnvPair(env as Record<string, string | undefined>, "PROOF_PROJECT_ROOT", "PROCFORGE_PROJECT_ROOT") ?? process.cwd(),
   );
   // M7-1-6: PROCFORGE_DIR 우선 (opencode.json MCP env로 저장소 고정).
   // M9-1-1: PROOF_DIR 우선 (store-dir.ts에서 처리).
-  const procforgeDir = resolveStoreDir({
-    flag: values["procforge-dir"],
-    env,
-    cwd: projectRoot,
-  });
+  const procforgeDir = values.dir
+    ? resolve(join(projectRoot, ".procforge"))
+    : resolveStoreDir({
+        flag: values["procforge-dir"],
+        env,
+        cwd: projectRoot,
+      });
   return { projectRoot, procforgeDir };
 }
 

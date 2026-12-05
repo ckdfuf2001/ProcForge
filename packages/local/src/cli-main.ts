@@ -1,7 +1,7 @@
 import { parseCliArgs, readLocalVersion, resolveDirs, normalizeCliPath } from "./app/cli-args.js";
 import type { CliValues } from "./app/cli-args.js";
 import { createApp } from "./app/bootstrap.js";
-import { createUiServer, openUrl } from "./app/ui-server.js";
+import { createUiServer, isPortInUse, openUrl } from "./app/ui-server.js";
 import { readEnvPair } from "@proof/shared/env-compat.js";
 import { cliErrorExit, parseRetryOptions, resolveAllowUnverified, runErrorExit, runExitCode } from "./app/run-exit.js";
 
@@ -34,7 +34,7 @@ const HELP_TEXT = `usage: proof <test|trace|export|repair|run|approve|ui> [--hel
   repair <sessionId> --discard <rev>
   run <procedure> [--param k=v ...] [--out <dir>] [--unattended]
   approve <runId> <nodeId> | approve <procedure> --node <id>
-  ui [--port <n>] [--open]`;
+  ui [--port <n>] [--dir <path>] [--open]`;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -292,8 +292,12 @@ async function cmdUi(): Promise<number> {
   const portRaw = values.port;
   const port = portRaw === undefined ? 0 : Number(portRaw);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    console.error(`bad --port (0~65535 필요): ${portRaw}`);
+    console.error(`bad --port (0~65535 정수): ${portRaw}`);
     return 2;
+  }
+  if (port > 0 && (await isPortInUse(port))) {
+    console.error(`포트 ${port} 사용 중`);
+    return 1;
   }
   try {
     // M10-entry-fix: 읽기 전용 모드에서는 POST /api/drafts를 거부하고
@@ -306,6 +310,7 @@ async function cmdUi(): Promise<number> {
     app.setSignalNotifier((sid, payload) => srv.pushSignal(sid, payload));
     // M16-5: 토큰 없이 주소만 출력한다.
     console.log(`ui: ${srv.url}/`);
+    console.log(`작업 폴더: ${projectRoot}`);
     if (values.open) openUrl(srv.url);
     await new Promise(() => {});
     return 0;

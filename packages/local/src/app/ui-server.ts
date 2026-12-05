@@ -145,10 +145,25 @@ export function openUrl(url: string): void {
         : process.platform === "darwin"
           ? (["open", [url]] as const)
           : (["xdg-open", [url]] as const);
-    spawn(cmd[0], [...cmd[1]], { stdio: "ignore", detached: true }).unref();
+    spawn(cmd[0], [...cmd[1]], { stdio: "ignore", detached: true })
+      .on("error", () => console.error("경고: 기본 브라우저를 열지 못했습니다"))
+      .unref();
   } catch {
-    // 무시
+    console.error("경고: 기본 브라우저를 열지 못했습니다");
   }
+}
+
+/** M16-U: 지정 포트가 이미 사용 중인지 짧게 확인한다. */
+export function isPortInUse(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolveP) => {
+    const probe = createServer();
+    probe.once("error", (e: NodeJS.ErrnoException) => {
+      resolveP(e?.code === "EADDRINUSE" || e?.code === "EACCES");
+    });
+    probe.listen(port, "127.0.0.1", () => {
+      probe.close(() => resolveP(false));
+    });
+  });
 }
 
 /**

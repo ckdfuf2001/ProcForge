@@ -5,6 +5,7 @@
   "packageManager": "pnpm@9.0.0",
   "type": "module",
   "scripts": {
+    "pf": "node packages/local/dist/cli.js",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "lint": "pnpm -r lint",
