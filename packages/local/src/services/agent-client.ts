@@ -12,6 +12,7 @@ export type AgentRunInput = {
   timeoutMs?: number;
   isCancelled?: () => boolean;
   onSession?: (sessionId: string) => void;
+  onAbortFailure?: (reason: string) => void;
 };
 
 export type AgentFailureKind = "failed" | "timeout" | "cancelled";
@@ -74,7 +75,7 @@ function ensure(res: Response, label: string): void {
 
 /**
  * M16-6: 세션 생성 → 메시지 전송 → /session/status 완료 대기 → 결과 텍스트.
- * 취소·타임아웃이면 abort를 한 번 호출하고 reject 한다.
+ * 세션 생성 중 타임아웃·취소는 즉시 확정하고, 응답이 나중에 오면 메시지 없이 abort 한다.
  */
 export async function runAgent(input: AgentRunInput): Promise<{ text: string; sessionId: string }> {
   const f = input.fetchImpl ?? fetch;
@@ -88,28 +89,73 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
     ctrl.abort();
   }, timeoutMs);
   let sessionId = "";
+  let abortCalled = false;
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-  const abort = async (): Promise<void> => {
-    if (!sessionId) return;
+  const interrupt = (): AgentFailure | null => {
+    if (timedOut) return new AgentFailure("agent 타임아웃", "timeout");
+    if (input.isCancelled?.()) return new AgentFailure("취소됨", "cancelled");
+    return null;
+  };
+
+  const abortOnce = async (): Promise<void> => {
+    if (!sessionId || abortCalled) return;
+    abortCalled = true;
     try {
-      await f(`${base}/session/${encodeURIComponent(sessionId)}/abort`, {
+      const res = await f(`${base}/session/${encodeURIComponent(sessionId)}/abort`, {
         method: "POST",
         signal: AbortSignal.timeout(5000),
       });
-    } catch {
-      // abort는 최선을 다한다.
+      if (!res.ok) input.onAbortFailure?.(`abort ${res.status}`);
+    } catch (e) {
+      input.onAbortFailure?.(e instanceof Error ? e.message : String(e));
     }
   };
 
   try {
-    const created = await f(`${base}/session`, {
+    let createResponse: Response | undefined;
+    let createError: unknown;
+    let createSettled = false;
+    const createPromise = f(`${base}/session`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: `procforge:${input.name}` }),
-      signal: ctrl.signal,
-    });
-    ensure(created, "POST /session");
-    const createdBody = (await created.json()) as { id?: unknown };
+    }).then(
+      (r) => {
+        createResponse = r;
+        createSettled = true;
+      },
+      (e) => {
+        createError = e;
+        createSettled = true;
+      },
+    );
+
+    while (!createSettled) {
+      const ie = interrupt();
+      if (ie) {
+        // 고아 세션 방지: 응답이 도착하면 메시지를 보내지 않고 abort 한다.
+        void createPromise.then(async () => {
+          if (createError || !createResponse?.ok) return;
+          try {
+            const body = (await createResponse.json()) as { id?: unknown };
+            if (typeof body.id === "string" && body.id.length > 0) {
+              sessionId = body.id;
+              await abortOnce();
+            }
+          } catch {
+            // 정리 중 오류는 결과에 영향을 주지 않는다.
+          }
+        });
+        throw ie;
+      }
+      await sleep(Math.min(pollMs, 20));
+    }
+    if (createError) {
+      throw new AgentFailure(`agent 실패: ${createError instanceof Error ? createError.message : String(createError)}`);
+    }
+    ensure(createResponse!, "POST /session");
+    const createdBody = (await createResponse!.json()) as { id?: unknown };
     if (typeof createdBody.id !== "string" || createdBody.id.length === 0) {
       throw new Error("POST /session 응답에 id 없음");
     }
@@ -128,19 +174,16 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
     ensure(sent, `POST /session/${sessionId}/message`);
 
     for (;;) {
-      if (timedOut) {
-        await abort();
-        throw new AgentFailure("agent 타임아웃", "timeout");
-      }
-      if (input.isCancelled?.()) {
-        await abort();
-        throw new AgentFailure("취소됨", "cancelled");
+      const ie = interrupt();
+      if (ie) {
+        await abortOnce();
+        throw ie;
       }
       const status = await f(`${base}/session/status`, { signal: ctrl.signal });
       ensure(status, "GET /session/status");
       const map = (await status.json()) as Record<string, { type?: unknown } | undefined>;
       if (map[sessionId]?.type !== "busy") break;
-      await new Promise<void>((r) => setTimeout(r, pollMs));
+      await sleep(pollMs);
     }
 
     const result = await f(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
@@ -150,9 +193,10 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
     return { text: extractText(await result.json()), sessionId };
   } catch (e) {
     if (e instanceof AgentFailure) throw e;
-    if (timedOut) {
-      await abort();
-      throw new AgentFailure("agent 타임아웃", "timeout");
+    const ie = interrupt();
+    if (ie) {
+      await abortOnce();
+      throw ie;
     }
     throw new AgentFailure(`agent 실패: ${e instanceof Error ? e.message : String(e)}`);
   } finally {

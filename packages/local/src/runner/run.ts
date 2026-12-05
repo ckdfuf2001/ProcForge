@@ -1296,6 +1296,12 @@ async function execNodeInner(
             nodeId: n.id,
             message: `agent 세션: ${sid}`,
           }),
+        onAbortFailure: (reason) =>
+          appendRunLog(opts.procforgeDir, runId, {
+            level: "error",
+            nodeId: n.id,
+            message: `agent abort 실패: ${reason}`,
+          }),
       });
       outputs.set(n.id, { verdict: "pass", text: r.text, sessionId: r.sessionId });
       return {
