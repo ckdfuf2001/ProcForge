@@ -34,8 +34,9 @@
 - M16-7 opencode-webui 메뉴 통합(`/api/procforge/* → /api/*` 프록시).
 - 타임아웃 grace 경로, `run.ts onCancelForced` 연결, Basic auth 1.18.18, 보안 재검토.
 
-## §3 판정 요청 (최대 3)
+## §3 판정 결과
 
-1. 지시는 `opencode-single-server.ts`에서 세션 생성·메시지·완료 대기·abort·agent 목록 호출부를 보라고 했으나, 그 파일은 서버 기동/健康检查만 있다. 위 §0의 `scheduler.ts`·`session-status.ts`·`bash-watchdog.ts`·`frontend/src/api/opencode.ts`를 실제 출처로 인정해 진행해도 되는가?
-2. `opencode serve --help`의 기본 `--port`는 0(임시)이고 webui는 5552를 명시한다. 신규 env 없이 상수 `http://127.0.0.1:5552`를 기본값으로 두는 것으로 확정해도 되는가?
-3. 완료 대기를 `/session/status`의 busy 해제 폴링 + `GET /session/{id}/message`의 assistant 텍스트 추출로 정의하고, 미확인 스키마는 가짜 서버로 단순화해도 되는가?
+1. 호출부 출처: `opencode-single-server.ts`는 서버 기동만 담당하므로 §0의 실측 파일(`scheduler.ts`·`session-status.ts`·`bash-watchdog.ts`·`frontend/src/api/opencode.ts`)을 실제 출처로 확정했다.
+2. 서버 주소: `opencode serve --port` 기본값은 0이지만 webui는 5552를 명시한다. 신규 env 없이 상수 `http://127.0.0.1:5552`(`AGENT_BASE_URL`)를 기본값으로 확정했다.
+3. 완료 대기: `/session/status`를 1초 간격(`AGENT_POLL_MS`)으로 조회하고 busy가 풀리면 `GET /session/:id/message`에서 마지막 assistant 메시지의 text part를 이어 붙여 `output.text`로 쓴다(text part가 없으면 빈 문자열). 401 응답은 fail `agent 실패: 인증 필요(401)`로 처리한다(테스트 ⑨).
+4. Basic auth(1.18.18)와 webui의 `ensureServerAuth` 헤더는 M16-7에서 확인한다.

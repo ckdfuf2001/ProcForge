@@ -1,7 +1,7 @@
 /** M16-6: opencode-webui 실측 기본값. 신규 env 없이 상수로 둔다. */
 export const AGENT_BASE_URL = "http://127.0.0.1:5552";
 export const AGENT_TIMEOUT_MS = 600000;
-export const AGENT_POLL_MS = 200;
+export const AGENT_POLL_MS = 1000;
 
 export type AgentRunInput = {
   name: string;
@@ -52,18 +52,24 @@ export async function listAgents(input: {
 
 function extractText(body: unknown): string {
   const rows = Array.isArray(body) ? body : [];
+  const assistant = rows.filter(
+    (row) => (row as { info?: { role?: unknown } })?.info?.role === "assistant",
+  );
+  const last = assistant.at(-1);
+  const parts = (last as { parts?: unknown } | undefined)?.parts;
+  if (!Array.isArray(parts)) return "";
   const texts: string[] = [];
-  for (const row of rows) {
-    const info = (row as { info?: { role?: unknown } })?.info;
-    if (info?.role !== "assistant") continue;
-    const parts = (row as { parts?: unknown })?.parts;
-    if (!Array.isArray(parts)) continue;
-    for (const p of parts) {
-      const part = p as { type?: unknown; text?: unknown };
-      if (part.type === "text" && typeof part.text === "string") texts.push(part.text);
-    }
+  for (const p of parts) {
+    const part = p as { type?: unknown; text?: unknown };
+    if (part.type === "text" && typeof part.text === "string") texts.push(part.text);
   }
   return texts.join("\n");
+}
+
+function ensure(res: Response, label: string): void {
+  if (res.ok) return;
+  if (res.status === 401) throw new AgentFailure("agent 실패: 인증 필요(401)");
+  throw new Error(`${label} ${res.status}`);
 }
 
 /**
@@ -102,7 +108,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
       body: JSON.stringify({ title: `procforge:${input.name}` }),
       signal: ctrl.signal,
     });
-    if (!created.ok) throw new Error(`POST /session ${created.status}`);
+    ensure(created, "POST /session");
     const createdBody = (await created.json()) as { id?: unknown };
     if (typeof createdBody.id !== "string" || createdBody.id.length === 0) {
       throw new Error("POST /session 응답에 id 없음");
@@ -119,7 +125,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
       }),
       signal: ctrl.signal,
     });
-    if (!sent.ok) throw new Error(`POST /session/${sessionId}/message ${sent.status}`);
+    ensure(sent, `POST /session/${sessionId}/message`);
 
     for (;;) {
       if (timedOut) {
@@ -131,7 +137,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
         throw new AgentFailure("취소됨", "cancelled");
       }
       const status = await f(`${base}/session/status`, { signal: ctrl.signal });
-      if (!status.ok) throw new Error(`GET /session/status ${status.status}`);
+      ensure(status, "GET /session/status");
       const map = (await status.json()) as Record<string, { type?: unknown } | undefined>;
       if (map[sessionId]?.type !== "busy") break;
       await new Promise<void>((r) => setTimeout(r, pollMs));
@@ -140,7 +146,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
     const result = await f(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
       signal: ctrl.signal,
     });
-    if (!result.ok) throw new Error(`GET /session/${sessionId}/message ${result.status}`);
+    ensure(result, `GET /session/${sessionId}/message`);
     return { text: extractText(await result.json()), sessionId };
   } catch (e) {
     if (e instanceof AgentFailure) throw e;

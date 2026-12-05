@@ -17,7 +17,7 @@ const CAT = [
   { server: "human-count", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
 ];
 
-type ServerMode = "ok" | "fail" | "hang" | "cancel" | "noagent";
+type ServerMode = "ok" | "fail" | "hang" | "cancel" | "noagent" | "unauth";
 let root: string;
 let pfdir: string;
 let server: Server | null = null;
@@ -42,7 +42,10 @@ function startFake(): Promise<void> {
       if (mode === "noagent") return json({ error: "down" }, 500);
       return json([{ name: "build", description: "builder" }]);
     }
-    if (p === "/session" && req.method === "POST") return json({ id: "ses-agent-1" });
+    if (p === "/session" && req.method === "POST") {
+      if (mode === "unauth") return json({ error: "unauthorized" }, 401);
+      return json({ id: "ses-agent-1" });
+    }
     if (p === "/session/ses-agent-1/message" && req.method === "POST") {
       if (mode === "fail") return json({ error: "boom" }, 500);
       return json({});
@@ -263,5 +266,15 @@ describe("M16-6 agent 담당", () => {
       }),
     ).rejects.toThrow(/agent 담당자는 다른 노드가 참조하는 노드/);
     expect(sid).toBeTruthy();
+  }, 30000);
+
+  it("⑨ 401 응답이면 fail 'agent 실패: 인증 필요(401)'", async () => {
+    mode = "unauth";
+    const app = mkApp();
+    const sid = await seed(app, "agent-unauth");
+    const rep = await run(sid, "agent-unauth");
+    const r = rep.results.find((x) => x.nodeId === "1.1")!;
+    expect(r.status).toBe("fail");
+    expect(r.detail).toBe("agent 실패: 인증 필요(401)");
   }, 30000);
 });
