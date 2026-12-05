@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./dist/procforge-todo.js",
-    "./style.css": "./dist/procforge-todo.css"
+    ".": "./dist-lib/procforge-todo.js",
+    "./style.css": "./dist-lib/procforge-todo.css"
   },
   "scripts": {
     "build": "vite build && vite build -c vite.lib.config.ts",

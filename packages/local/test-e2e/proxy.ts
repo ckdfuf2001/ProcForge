@@ -11,7 +11,7 @@ export async function createUiProxy(h: Harness): Promise<{
     try {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname.startsWith("/api/procforge")
-        ? url.pathname.slice("/api/procforge".length) + url.search
+        ? "/api" + url.pathname.slice("/api/procforge".length) + url.search
         : url.pathname + url.search;
       const headers: Record<string, string> = { host: `127.0.0.1:${target.port}` };
       for (const [k, v] of Object.entries(req.headers)) {

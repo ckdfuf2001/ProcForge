@@ -39,7 +39,7 @@ describe("M16 라벨", () => {
 });
 
 describe("M16 API 클라이언트", () => {
-  it("apiBase 접두사로 요청하고 절대 URL을 거부한다", async () => {
+  it("apiBase '/api/procforge'는 통과한다", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (input: RequestInfo | URL) => {
       urls.push(String(input));
@@ -51,11 +51,25 @@ describe("M16 API 클라이언트", () => {
     }) as typeof fetch;
     const api = createTodoApi("/api/procforge", { fetchImpl });
     await api.procedures();
-    expect(urls).toHaveLength(1);
-    expect(urls[0]).toBe("/api/procforge/procedures");
-    expect(urls[0].startsWith("/api/procforge")).toBe(true);
-    expect(() => createTodoApi("http://x/api", { fetchImpl })).toThrow(/상대 경로/);
-    expect(() => createTodoApi("//evil/api", { fetchImpl })).toThrow(/상대 경로/);
+    expect(urls).toEqual(["/api/procforge/procedures"]);
+  });
+
+  it("apiBase 'http://x/api'는 절대 URL이라 거부한다", () => {
+    expect(() => createTodoApi("http://x/api")).toThrow(
+      "apiBase는 /로 시작하는 상대 경로여야 한다",
+    );
+  });
+
+  it("apiBase '//x/api'는 절대 URL이라 거부한다", () => {
+    expect(() => createTodoApi("//x/api")).toThrow(
+      "apiBase는 /로 시작하는 상대 경로여야 한다",
+    );
+  });
+
+  it("apiBase 'api'는 /로 시작하지 않아 거부한다", () => {
+    expect(() => createTodoApi("api")).toThrow(
+      "apiBase는 /로 시작하는 상대 경로여야 한다",
+    );
   });
 
   it("모든 M16 라우트를 apiBase 아래로 호출한다", async () => {
