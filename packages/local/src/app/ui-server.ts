@@ -44,6 +44,7 @@ export type UiApp = Pick<
   | "listProcedureProgress"
   | "listActiveRuns"
   | "listAgents"
+  | "createSamples"
   | "listRuns"
   | "listRunNodes"
   | "submitFeedback"
@@ -460,6 +461,11 @@ export async function createUiServer(opts: {
         // M16-6: opencode agent 목록 (실패 시 빈 배열 + reason).
         if (req.method === "GET" && url.pathname === "/api/agents") {
           send(res, await opts.app.listAgents());
+          return;
+        }
+        // M16-U: 빈 폴더에 예제 작업 생성.
+        if (req.method === "POST" && url.pathname === "/api/samples") {
+          send(res, await opts.app.createSamples());
           return;
         }
         // M16-1: 과거 run 목록 (이력 탭). limit 기본 50·상한 200, before 커서.

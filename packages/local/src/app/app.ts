@@ -4025,6 +4025,63 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     });
   }
 
+  /** M16-U: 빈 작업 폴더에 바로 실행 가능한 예제 2개를 만든다. */
+  async createSamples(): Promise<{ created: string[] }> {
+    if ((await this.listProcedures()).procedures.length > 0) {
+      throw pfError("conflict", "작업 폴더가 비어 있지 않습니다");
+    }
+    const catalog = [
+      { server: "sample", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" },
+    ] as never;
+    const tool = { server: "sample", name: "echo" };
+
+    const make = async (name: string, goals: string[], humanIndex?: number): Promise<void> => {
+      const s = await this.core.pfStart({ request: "예제 작업", toolCatalog: catalog, params: {} });
+      const sid = s.session.id;
+      await this.core.pfResolve({
+        sessionId: sid,
+        nodeId: "1",
+        decision: "split",
+        children: goals.map((goal) => ({ goal })),
+      });
+      for (let i = 0; i < goals.length; i++) {
+        const nid = `1.${i + 1}`;
+        const script = `sample-${name}-${i + 1}.py`;
+        writeFileSync(
+          join(this.projectRoot, script),
+          `import time, json\ntime.sleep(${i + 1})\nprint(json.dumps({"ok": True, "step": ${i + 1}}))\n`,
+          "utf8",
+        );
+        await this.core.pfReport({
+          sessionId: sid,
+          nodeId: nid,
+          tool,
+          args: {},
+          resultSummary: "ok",
+          selfVerdict: "pass",
+          selfReason: "예제",
+        });
+        await this.core.pfResolve({
+          sessionId: sid,
+          nodeId: nid,
+          decision: "leaf",
+          tool,
+          argSpecs: {
+            script: { kind: "script", file: script, runtime: "python" },
+          } as never,
+        });
+      }
+      await this.finalize({ sessionId: sid, name });
+      if (humanIndex !== undefined) {
+        this.saveAssignees({ procedure: name, assignees: { [`1.${humanIndex + 1}`]: { kind: "human" } } });
+      }
+    };
+
+    await make("sample-tool", ["예제 1", "예제 2", "예제 3"]);
+    await make("sample-human", ["준비", "사람 확인", "마무리"], 1);
+    return { created: ["sample-tool", "sample-human"] };
+  }
+
   async listProcedures(): Promise<{
     procedures: {
       name: string;

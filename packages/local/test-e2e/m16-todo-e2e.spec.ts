@@ -188,6 +188,17 @@ test("⑦ runId 가드: 이력 run 빠른 전환에서 이전 트리가 남지 �
   await expect(page.getByTestId("pf-todo-progress")).toContainText("3/3 (100%)");
 });
 
+test("⑨ 예제 만들기 → sample-tool 실행 → 100%", async ({ page }) => {
+  h = await setup();
+  await visit(page);
+  await expect(page.getByTestId("pf-todo-samples")).toBeVisible();
+  await page.getByTestId("pf-todo-samples").click();
+  await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("sample-tool", { timeout: 15000 });
+  await page.getByTestId("pf-todo-start").click();
+  await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 30000 });
+  await expect(page.getByTestId("pf-todo-samples")).toHaveCount(0);
+});
+
 test("⑧ agent 배지 선택(가짜 opencode 서버)", async ({ page }) => {
   const fake = createServer((req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;

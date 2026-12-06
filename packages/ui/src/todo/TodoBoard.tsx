@@ -118,6 +118,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [agentSelected, setAgentSelected] = useState("");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [samplesBusy, setSamplesBusy] = useState(false);
 
   const setRunId = (id: string | null) => {
     runIdRef.current = id;
@@ -183,6 +184,21 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       setError(String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const makeSamples = async () => {
+    setSamplesBusy(true);
+    setError(null);
+    try {
+      const made = await api.samples();
+      const list = await api.procedures();
+      setProcedures(list.procedures);
+      setSelected((p) => p || made.created[0] || "");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSamplesBusy(false);
     }
   };
 
@@ -258,6 +274,16 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
             <option key={name} value={name}>{name}</option>
           ))}
         </select>
+        {procedures.length === 0 && (
+          <button
+            type="button"
+            data-testid="pf-todo-samples"
+            disabled={samplesBusy || busy}
+            onClick={() => void makeSamples()}
+          >
+            예제 만들기
+          </button>
+        )}
         <button type="button" data-testid="pf-todo-start" disabled={busy || !selected} onClick={() => void start()}>
           실행
         </button>
