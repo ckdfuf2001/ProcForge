@@ -303,7 +303,7 @@ export async function startUi(options: StartUiOptions): Promise<{
   close: () => Promise<void>;
 }> {
   if (options.port > 0 && (await isPortInUse(options.port))) {
-    throw Object.assign(new Error(`포트 ${options.port} 사용 중`), { code: "port_in_use" });
+    throw new Error(`포트 ${options.port} 사용 중`);
   }
   const { app } = createApp({
     procforgeDir: options.procforgeDir,
@@ -337,8 +337,7 @@ async function cmdUi(): Promise<number> {
     await new Promise(() => {});
     return 0;
   } catch (e) {
-    const code = (e as { code?: unknown } | null)?.code;
-    if (code === "port_in_use") {
+    if (e instanceof Error && e.message.includes("사용 중")) {
       console.error(`포트 ${port} 사용 중`);
       return 1;
     }
