@@ -287,6 +287,41 @@ async function cmdRepair(): Promise<number> {  const [sid] = positionals.slice(1
   }
 }
 
+export type StartUiOptions = {
+  port: number;
+  projectRoot: string;
+  procforgeDir: string;
+  readOnly: boolean;
+  open?: boolean;
+  openImpl?: (url: string) => void;
+};
+
+/** M16-U: UI 서버를 띄우고 주소·작업 폴더를 돌려준다(테스트에서 주입 가능). */
+export async function startUi(options: StartUiOptions): Promise<{
+  url: string;
+  projectRoot: string;
+  close: () => Promise<void>;
+}> {
+  if (options.port > 0 && (await isPortInUse(options.port))) {
+    throw Object.assign(new Error(`포트 ${options.port} 사용 중`), { code: "port_in_use" });
+  }
+  const { app } = createApp({
+    procforgeDir: options.procforgeDir,
+    projectRoot: options.projectRoot,
+    ...(options.readOnly ? { readOnly: true as const } : {}),
+  });
+  const srv = await createUiServer({
+    app,
+    port: options.port,
+    ...(options.readOnly ? { readOnly: true as const } : {}),
+  });
+  app.setSignalNotifier((sid, payload) => srv.pushSignal(sid, payload));
+  console.log(`ui: ${srv.url}/`);
+  console.log(`작업 폴더: ${options.projectRoot}`);
+  if (options.open) (options.openImpl ?? openUrl)(srv.url);
+  return { url: `${srv.url}/`, projectRoot: options.projectRoot, close: srv.close };
+}
+
 async function cmdUi(): Promise<number> {
   const { projectRoot, procforgeDir } = resolveDirs(values, process.env);
   const portRaw = values.port;
@@ -295,26 +330,18 @@ async function cmdUi(): Promise<number> {
     console.error(`bad --port (0~65535 정수): ${portRaw}`);
     return 2;
   }
-  if (port > 0 && (await isPortInUse(port))) {
-    console.error(`포트 ${port} 사용 중`);
-    return 1;
-  }
   try {
-    // M10-entry-fix: 읽기 전용 모드에서는 POST /api/drafts를 거부하고
-    // getDraft의 고아 확정도 파일에 쓰지 않는다 (MCP와 같은 키).
     const readOnly =
       readEnvPair(process.env as Record<string, string | undefined>, "PROOF_READ_ONLY", "PROCFORGE_READ_ONLY") === "1";
-    const { app } = createApp({ procforgeDir, projectRoot, ...(readOnly ? { readOnly: true as const } : {}) });
-    const srv = await createUiServer({ app, port, ...(readOnly ? { readOnly: true as const } : {}) });
-    // M8-1-close2 b: 신호 감시 결과 → SSE signal 배지.
-    app.setSignalNotifier((sid, payload) => srv.pushSignal(sid, payload));
-    // M16-5: 토큰 없이 주소만 출력한다.
-    console.log(`ui: ${srv.url}/`);
-    console.log(`작업 폴더: ${projectRoot}`);
-    if (values.open) openUrl(srv.url);
+    await startUi({ port, projectRoot, procforgeDir, readOnly, open: values.open });
     await new Promise(() => {});
     return 0;
   } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    if (code === "port_in_use") {
+      console.error(`포트 ${port} 사용 중`);
+      return 1;
+    }
     console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
     return cliErrorExit(e);
   }
