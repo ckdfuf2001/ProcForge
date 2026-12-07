@@ -27,6 +27,22 @@ export function labelFor(node: { status: string; reason?: string }): string {
   return STATUS_LABELS[node.status] ?? UNKNOWN_LABEL;
 }
 
+/** M16-U-fix: 묶음 노드는 자식 상태를 요약해 보여 준다(API status는 그대로). */
+export function bundleStatusLabel(node: {
+  isLeaf: boolean;
+  status: string;
+  reason?: string;
+  iterations?: { status: string }[];
+}): string {
+  if (node.isLeaf) return labelFor(node);
+  const kids = node.iterations ?? [];
+  if (kids.some((k) => k.status === "running")) return "실행 중";
+  if (kids.length > 0 && kids.every((k) => k.status === "pass")) return "통과";
+  if (kids.some((k) => k.status === "fail")) return "실패";
+  if (kids.some((k) => k.status === "waiting")) return "사람 대기";
+  return labelFor(node);
+}
+
 export function assigneeLabel(kind: string, name?: string): string {
   const base =
     kind === "tool" ? "도구" : kind === "agent" ? "에이전트" : kind === "human" ? "사람" : UNKNOWN_LABEL;

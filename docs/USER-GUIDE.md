@@ -100,10 +100,10 @@ proof run procedures/<이름> --param month=2026-09 --out out/2026-09
 ## 5. 웹 UI
 
 ```powershell
-proof ui
+pnpm pf ui --port 5600 --dir F:\pf-try --open
 ```
 
-출력된 주소+토큰으로 브라우저에서 엽니다.
+출력된 주소(`http://127.0.0.1:<port>/`)로 브라우저에서 엽니다. 토큰은 필요 없습니다. 자세한 사용법은 [QUICKSTART.md](QUICKSTART.md)를 참고하세요.
 
 - 세션 목록에서 진행 상황을 보고, 노드에 의견을 답니다.
 - 실행 화면에서 절차서를 실행·취소합니다.

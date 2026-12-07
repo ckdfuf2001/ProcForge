@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTodoApi } from "./api.js";
-import { labelFor, STATUS_LABELS, UNKNOWN_LABEL, assigneeLabel } from "./labels.js";
+import { labelFor, STATUS_LABELS, UNKNOWN_LABEL, assigneeLabel, bundleStatusLabel } from "./labels.js";
 
 const ENGLISH = [
   "ready", "running", "pass", "fail", "cancelled", "waiting", "stalled", "skipped",
@@ -35,6 +35,15 @@ describe("M16 라벨", () => {
     for (const label of labels) {
       for (const raw of ENGLISH) expect(label.toLowerCase()).not.toContain(raw);
     }
+  });
+});
+
+describe("M16-U-fix 묶음 노드 라벨", () => {
+  it("자식 상태를 요약하고 API status는 바꾸지 않는다", () => {
+    const node = { isLeaf: false, status: "skipped", iterations: [{ status: "pass" }, { status: "pass" }] };
+    expect(bundleStatusLabel(node)).toBe("통과");
+    expect(bundleStatusLabel({ ...node, iterations: [{ status: "pass" }, { status: "running" }] })).toBe("실행 중");
+    expect(node.status).toBe("skipped");
   });
 });
 

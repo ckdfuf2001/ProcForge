@@ -322,6 +322,11 @@ export async function startUi(options: StartUiOptions): Promise<{
   return { url: `${srv.url}/`, projectRoot: options.projectRoot, close: srv.close };
 }
 
+/** M16-U-fix: 포트 오류는 정확한 메시지로만 판정한다. */
+export function isPortError(e: unknown, port: number): boolean {
+  return e instanceof Error && e.message === `포트 ${port} 사용 중`;
+}
+
 async function cmdUi(): Promise<number> {
   const { projectRoot, procforgeDir } = resolveDirs(values, process.env);
   const portRaw = values.port;
@@ -337,7 +342,7 @@ async function cmdUi(): Promise<number> {
     await new Promise(() => {});
     return 0;
   } catch (e) {
-    if (e instanceof Error && e.message.includes("사용 중")) {
+    if (isPortError(e, port)) {
       console.error(`포트 ${port} 사용 중`);
       return 1;
     }

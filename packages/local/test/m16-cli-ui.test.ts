@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startUi } from "../src/cli-main.js";
+import { isPortError, startUi } from "../src/cli-main.js";
 import { makeTmp } from "@proof/shared/tmp.js";
 import { useTmpCleanup } from "./tmp-hooks.js";
 
@@ -98,6 +98,12 @@ describe("M16-U ui CLI", () => {
       await ui.close();
     }
   }, 30000);
+
+  it("⑤ '사용 중'이 들어간 다른 오류는 포트 오류가 아니다", () => {
+    expect(isPortError(new Error("포트 5600 사용 중"), 5600)).toBe(true);
+    expect(isPortError(new Error("포트 5600 사용 중 (다른 원인)"), 5600)).toBe(false);
+    expect(isPortError(new Error("작업 폴더 사용 중"), 5600)).toBe(false);
+  });
 
   it("④ --open은 주입 함수로 1회 호출", async () => {
     const dir = makeTmp("pf-cli-open-");
