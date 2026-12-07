@@ -39,6 +39,7 @@ function NodeRow({
   onFeedback: (id: string, verdict: "pass" | "reject", text: string) => void;
 }) {
   const [text, setText] = useState("");
+  const [outputOpen, setOutputOpen] = useState(false);
   const waitingHuman = node.status === "waiting" && node.reason === "need_human";
   const shown = override ?? node.assignee;
   return (
@@ -67,6 +68,16 @@ function NodeRow({
           {node.detail ?? (node.stalled ? "기록 끊김" : "")}
         </span>
       </div>
+      {node.output?.text && (
+        <div className="pf-todo-output" data-testid="pf-todo-output">
+          {outputOpen ? node.output.text : `${node.output.text.slice(0, 500)}${node.output.text.length > 500 ? "…" : ""}`}
+          {node.output.text.length > 500 && (
+            <button type="button" data-testid="pf-todo-output-more" onClick={() => setOutputOpen((v) => !v)}>
+              {outputOpen ? "접기" : "더 보기"}
+            </button>
+          )}
+        </div>
+      )}
       {waitingHuman && (
         <div className="pf-todo-feedback" data-testid="pf-todo-feedback">
           <textarea

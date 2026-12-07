@@ -25,6 +25,7 @@
 - 기록: `log.ndjson`에 `agent 세션: <sessionId>` 1줄. node_start/node_end/wait 형식은 그대로 둔다.
 - API: `GET /api/agents` → `[{name}]`. opencode 목록 실패 시 `[]`와 `reason`을 돌려준다.
 - UI: agent 배지를 활성화하고 목록에서 이름을 선택한다. 목록이 비면 비활성 + 툴팁에 reason. 상태 라벨은 기존 8종 그대로.
+- 프롬프트 형식(M16-U-fix): `절차서: <이름>` / `상위 목표: <조상 goal 체인>` / `노드 <id>: <goal>` / `입력: <JSON>`(값이 있을 때만) / `질문하지 말고 주어진 정보로 작업을 끝까지 수행하고, 결과를 마지막에 요약하라.`를 줄 단위로 이어 붙인다.
 - DECISIONS `## M16`에 1행 추가.
 
 ## §2 범위 밖

@@ -42,6 +42,7 @@ let server: Server | null = null;
 let base = "";
 let mode: ServerMode = "ok";
 let calls: string[] = [];
+let prompts: string[] = [];
 let aborts = 0;
 let cancelFlag = false;
 let createGate: Gate;
@@ -50,6 +51,7 @@ let abortStatus = 200;
 
 async function startFake(): Promise<void> {
   calls = [];
+  prompts = [];
   aborts = 0;
   cancelFlag = false;
   createGate = makeGate();
@@ -72,6 +74,17 @@ async function startFake(): Promise<void> {
       return json({ id: "ses-agent-1" });
     }
     if (p === "/session/ses-agent-1/message" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          parts?: { type?: string; text?: string }[];
+        };
+        const text = body.parts?.find((x) => x.type === "text")?.text;
+        if (typeof text === "string") prompts.push(text);
+      } catch {
+        // 본문 파싱 실패는 무시한다.
+      }
       if (mode === "fail") return json({ error: "boom" }, 500);
       return json({});
     }
@@ -128,8 +141,13 @@ function mkApp(): ProcForgeApp {
   });
 }
 
-async function seed(app: ProcForgeApp, name: string, ref = false): Promise<string> {
-  const started = await app.core.pfStart({ request: "agent", toolCatalog: CAT as never, params: {} });
+async function seed(
+  app: ProcForgeApp,
+  name: string,
+  ref = false,
+  params: Record<string, string> = {},
+): Promise<string> {
+  const started = await app.core.pfStart({ request: "agent", toolCatalog: CAT as never, params });
   const sid = started.session.id;
   await app.core.pfResolve({
     sessionId: sid,
@@ -159,12 +177,33 @@ async function seed(app: ProcForgeApp, name: string, ref = false): Promise<strin
   return sid;
 }
 
-async function run(sid: string, name: string, opts: { approved?: boolean; timeoutMs?: number } = {}) {
+async function run(
+  sid: string,
+  name: string,
+  opts: { approved?: boolean; timeoutMs?: number; params?: Record<string, string> } = {},
+) {
   const runId = `agent-${name}-${Math.floor(Math.random() * 1e9)}`;
   mkdirSync(join(pfdir, "runs", runId), { recursive: true });
   writeFileSync(
     join(pfdir, "runs", runId, "assignees.json"),
     JSON.stringify({ "1.1": { kind: "agent", name: "build" } }),
+    "utf8",
+  );
+  writeFileSync(
+    join(pfdir, "runs", runId, "state.json"),
+    JSON.stringify({
+      version: 1,
+      runId,
+      sessionId: sid,
+      procedure: name,
+      params: opts.params ?? {},
+      pending: ["1", "1.1", "1.2"],
+      done: [],
+      supplied: {},
+      approved: opts.approved === false ? [] : ["1.1", "1.2"],
+      status: "running",
+      updatedAt: new Date(0).toISOString(),
+    }),
     "utf8",
   );
   return runSession({
@@ -174,6 +213,7 @@ async function run(sid: string, name: string, opts: { approved?: boolean; timeou
     mode: "live",
     runId,
     procedure: name,
+    params: opts.params ?? {},
     ...(opts.approved === false ? {} : { approvedNodeIds: ["1.1", "1.2"] }),
     agentBaseUrl: base,
     agentFetch: fetch,
@@ -321,6 +361,28 @@ describe("M16-6 agent 담당", () => {
     const r = rep.results.find((x) => x.nodeId === "1.1")!;
     expect(r.status).toBe("fail");
     expect(r.detail).toBe("agent 실패: 인증 필요(401)");
+  }, 30000);
+
+  it("⑪ 프롬프트에 절차서·상위 goal·노드 goal·입력·지시문", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-prompt", false, { who: "world" });
+    const rep = await run(sid, "agent-prompt", { params: { who: "world" } });
+    expect(rep.results.find((x) => x.nodeId === "1.1")?.status).toBe("pass");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("절차서: agent-prompt");
+    expect(prompts[0]).toContain("상위 목표: 1: agent");
+    expect(prompts[0]).toContain("노드 1.1: a");
+    expect(prompts[0]).toContain('입력: {"who":"world"}');
+    expect(prompts[0]).toContain("질문하지 말고 주어진 정보로 작업을 끝까지 수행하고, 결과를 마지막에 요약하라.");
+  }, 30000);
+
+  it("⑫ 노드 API에 output.text가 보임", async () => {
+    const app = mkApp();
+    const sid = await seed(app, "agent-output");
+    const rep = await run(sid, "agent-output");
+    const node = (await app.listRunNodes({ runId: rep.runId })).nodes.find((n) => n.nodeId === "1.1");
+    expect(node?.output?.text).toBe("agent done");
+    expect(node?.output?.sessionId).toBe("ses-agent-1");
   }, 30000);
 
   it("⑩ abort가 500이어도 결과 그대로 + log에 'agent abort 실패' 1줄", async () => {

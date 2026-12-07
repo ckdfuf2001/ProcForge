@@ -12,6 +12,7 @@ export type TodoNode = {
   endedAt?: string;
   durationMs?: number;
   detail?: string;
+  output?: { text: string; sessionId: string };
   stalled: boolean;
   reason?: string;
   stallWarn?: { sinceMs: number };

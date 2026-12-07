@@ -1277,9 +1277,19 @@ async function execNodeInner(
         durationMs: Date.now() - start,
       };
     }
-    const prompt = `노드 ${n.id}: ${n.goal}${
-      Object.keys(params).length > 0 ? `\n입력: ${JSON.stringify(params)}` : ""
-    }`;
+    const parents: string[] = [];
+    let parent = n.parentId ? byId.get(n.parentId) : undefined;
+    while (parent) {
+      parents.unshift(`${parent.id}: ${parent.goal}`);
+      parent = parent.parentId ? byId.get(parent.parentId) : undefined;
+    }
+    const prompt = [
+      `절차서: ${opts.procedure ?? "(미지정)"}`,
+      `상위 목표: ${parents.length > 0 ? parents.join(" → ") : "(없음)"}`,
+      `노드 ${n.id}: ${n.goal}`,
+      ...(Object.keys(params).length > 0 ? [`입력: ${JSON.stringify(params)}`] : []),
+      "질문하지 말고 주어진 정보로 작업을 끝까지 수행하고, 결과를 마지막에 요약하라.",
+    ].join("\n");
     try {
       const r = await runAgent({
         name,

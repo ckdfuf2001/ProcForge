@@ -27,6 +27,8 @@ export type RunNodeView = {
   endedAt?: string;
   durationMs?: number;
   detail?: string;
+  /** M16-U-fix: agent 성공 출력 */
+  output?: { text: string; sessionId: string };
   stalled: boolean;
   reason?: string;
   stallWarn?: { sinceMs: number };
@@ -40,7 +42,12 @@ export type RunNodeView = {
  */
 export function buildRunNodes(input: {
   events: NodeLogEvent[];
-  results: { nodeId: string; status: string; detail?: string }[];
+  results: {
+    nodeId: string;
+    status: string;
+    detail?: string;
+    output?: { text: string; sessionId: string };
+  }[];
   runAlive: boolean;
   runStatus: string;
   assignees: Record<string, AssigneeView>;
@@ -99,6 +106,7 @@ export function buildRunNodes(input: {
     if (existing) {
       if (!eventIds.has(r.nodeId)) existing.status = r.status;
       if (r.detail !== undefined) existing.detail = r.detail;
+      if (r.output !== undefined) existing.output = r.output;
       continue;
     }
     byNode.set(r.nodeId, {
@@ -111,6 +119,7 @@ export function buildRunNodes(input: {
       orphan: true,
       stalled: false,
       ...(r.detail !== undefined ? { detail: r.detail } : {}),
+      ...(r.output !== undefined ? { output: r.output } : {}),
     });
   }
   // 반복 노드는 최상위에서 빼고 부모의 iterations[]로 묶는다 (nodeId 형식은 그대로).
