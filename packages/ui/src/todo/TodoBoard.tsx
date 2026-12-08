@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createTodoApi,
+  type PlanTree,
   type ProcedureRow,
   type RunRow,
   type TodoAssignee,
@@ -151,6 +152,82 @@ function NodeRow({
   );
 }
 
+function nodeAt(root: PlanTree, path: number[]): PlanTree {
+  let cur = root;
+  for (const i of path) cur = cur.children![i]!;
+  return cur;
+}
+
+function onGoalInTree(root: PlanTree, path: number[], goal: string): void {
+  nodeAt(root, path).goal = goal;
+}
+
+function onAssigneeInTree(root: PlanTree, path: number[], assignee: TodoAssignee): void {
+  nodeAt(root, path).assignee = assignee;
+}
+
+function removeInTree(root: PlanTree, path: number[]): void {
+  const parent = nodeAt(root, path.slice(0, -1));
+  parent.children?.splice(path[path.length - 1]!, 1);
+}
+
+function PlanNodeEditor({
+  node,
+  path,
+  agentName,
+  onGoal,
+  onAssignee,
+  onRemove,
+}: {
+  node: PlanTree;
+  path: number[];
+  agentName?: string;
+  onGoal: (path: number[], goal: string) => void;
+  onAssignee: (path: number[], assignee: TodoAssignee) => void;
+  onRemove: (path: number[]) => void;
+}) {
+  const kind = node.assignee?.kind ?? "tool";
+  return (
+    <div className="pf-plan-node" data-testid="pf-plan-node">
+      <input
+        data-testid="pf-plan-goal"
+        value={node.goal}
+        aria-label="할 일 이름"
+        onChange={(e) => onGoal(path, e.target.value)}
+      />
+      <select
+        data-testid="pf-plan-assignee"
+        aria-label="담당"
+        value={`${kind}:${node.assignee?.name ?? ""}`}
+        onChange={(e) => {
+          const [k, name] = e.target.value.split(":");
+          onAssignee(path, name ? { kind: k, name } : { kind: k });
+        }}
+      >
+        <option value="tool:">스크립트</option>
+        <option value="human:">나</option>
+        {agentName && <option value={`agent:${agentName}`}>{`AI(${agentName})`}</option>}
+      </select>
+      {path.length > 0 && (
+        <button type="button" data-testid="pf-plan-remove" onClick={() => onRemove(path)}>
+          삭제
+        </button>
+      )}
+      {(node.children ?? []).map((child, i) => (
+        <PlanNodeEditor
+          key={i}
+          node={child}
+          path={[...path, i]}
+          agentName={agentName}
+          onGoal={onGoal}
+          onAssignee={onAssignee}
+          onRemove={onRemove}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** apiBase prop만 받는다. 절대 URL은 createTodoApi가 거부한다. */
 export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const api = useMemo(() => createTodoApi(apiBase), [apiBase]);
@@ -170,6 +247,12 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [samplesBusy, setSamplesBusy] = useState(false);
+  const [planRequest, setPlanRequest] = useState("");
+  const [planId, setPlanId] = useState<string | null>(null);
+  const [planStatus, setPlanStatus] = useState<string>("");
+  const [planTree, setPlanTree] = useState<PlanTree | null>(null);
+  const [planName, setPlanName] = useState("");
+  const [planError, setPlanError] = useState<string | null>(null);
 
   const setRunId = (id: string | null) => {
     runIdRef.current = id;
@@ -324,6 +407,84 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
     }
   };
 
+  useEffect(() => {
+    if (!planId || (planStatus !== "running" && planStatus !== "")) return;
+    let alive = true;
+    const t = window.setInterval(() => {
+      void (async () => {
+        try {
+          const r = await api.getPlan(planId);
+          if (!alive) return;
+          setPlanStatus(r.status);
+          if (r.tree) setPlanTree(r.tree);
+          if (r.error) setPlanError(r.error);
+        } catch (e) {
+          if (alive) setPlanError(humanError(e));
+        }
+      })();
+    }, 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [api, planId, planStatus]);
+
+  const startPlan = async () => {
+    if (!planRequest.trim()) return;
+    setBusy(true);
+    setError(null);
+    setPlanError(null);
+    setPlanTree(null);
+    try {
+      const r = await api.createPlan(planRequest.trim());
+      setPlanId(r.planId);
+      setPlanStatus("running");
+    } catch (e) {
+      setPlanError(humanError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelPlanNow = async () => {
+    if (!planId) return;
+    try {
+      await api.cancelPlan(planId);
+      setPlanStatus("cancelled");
+    } catch (e) {
+      setPlanError(humanError(e));
+    }
+  };
+
+  const mutateTree = (fn: (root: PlanTree) => void) => {
+    setPlanTree((cur) => {
+      if (!cur) return cur;
+      const next = JSON.parse(JSON.stringify(cur)) as PlanTree;
+      fn(next);
+      return next;
+    });
+  };
+
+  const savePlanNow = async () => {
+    if (!planId || !planTree) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.savePlan(planId, planTree, planName.trim() || "새 할 일");
+      const list = await api.procedures();
+      setProcedures(list.procedures);
+      setSelected(saved.name);
+      setPlanTree(null);
+      setPlanId(null);
+      setPlanStatus("");
+      setPlanRequest("");
+    } catch (e) {
+      setPlanError(humanError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitFeedback = async (nodeId: string, verdict: "pass" | "reject", text: string) => {
     const id = runIdRef.current;
     if (!id) return;
@@ -349,6 +510,49 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
 
   return (
     <section className="pf-todo-board" data-testid="pf-todo-board">
+      <div className="pf-todo-plan" data-testid="pf-plan">
+        <input
+          data-testid="pf-plan-request"
+          value={planRequest}
+          placeholder="새 할 일"
+          aria-label="새 할 일"
+          onChange={(e) => setPlanRequest(e.target.value)}
+        />
+        <button type="button" data-testid="pf-plan-create" disabled={busy || !planRequest.trim()} onClick={() => void startPlan()}>
+          만들기
+        </button>
+        {planStatus === "running" && (
+          <>
+            <span data-testid="pf-plan-status">만드는 중…</span>
+            <button type="button" data-testid="pf-plan-cancel" onClick={() => void cancelPlanNow()}>
+              취소
+            </button>
+          </>
+        )}
+        {planError && <span data-testid="pf-plan-error" role="alert">{planError}</span>}
+        {planTree && (
+          <div data-testid="pf-plan-preview">
+            <PlanNodeEditor
+              node={planTree}
+              path={[]}
+              agentName={agentSelected || undefined}
+              onGoal={(path, goal) => mutateTree((root) => onGoalInTree(root, path, goal))}
+              onAssignee={(path, assignee) => mutateTree((root) => onAssigneeInTree(root, path, assignee))}
+              onRemove={(path) => mutateTree((root) => removeInTree(root, path))}
+            />
+            <input
+              data-testid="pf-plan-name"
+              value={planName}
+              aria-label="절차서 이름"
+              placeholder="절차서 이름"
+              onChange={(e) => setPlanName(e.target.value)}
+            />
+            <button type="button" data-testid="pf-plan-save" onClick={() => void savePlanNow()}>
+              절차서로 저장
+            </button>
+          </div>
+        )}
+      </div>
       <div className="pf-todo-top">
         <select
           data-testid="pf-todo-procedure"

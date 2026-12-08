@@ -1,4 +1,5 @@
 export type TodoAssignee = { kind: string; name?: string };
+export type PlanTree = { goal: string; assignee?: TodoAssignee; children?: PlanTree[] };
 export type TodoNode = {
   nodeId: string;
   status: string;
@@ -131,6 +132,28 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
         body: JSON.stringify({ nodeId, approvalHash, expectedRevision, approved: true }),
       }),
     samples: () => request<{ created: string[] }>("/samples", { method: "POST" }),
+    createPlan: (req: string) =>
+      request<{ planId: string; sessionId?: string }>("/plan", {
+        method: "POST",
+        body: JSON.stringify({ request: req }),
+      }),
+    getPlan: (planId: string) =>
+      request<{
+        planId: string;
+        status: string;
+        sessionId?: string;
+        procforgeSessionId?: string;
+        tree?: PlanTree;
+        error?: string;
+        lastText?: string;
+      }>(`/plan/${enc(planId)}`),
+    cancelPlan: (planId: string) =>
+      request<{ status: string }>(`/plan/${enc(planId)}/cancel`, { method: "POST", body: "{}" }),
+    savePlan: (planId: string, tree: PlanTree, name: string) =>
+      request<{ name: string; sessionId: string }>(`/plan/${enc(planId)}/save`, {
+        method: "POST",
+        body: JSON.stringify({ tree, name }),
+      }),
     getAssignees: (procedure: string) =>
       request<Record<string, TodoAssignee>>(`/procedures/${enc(procedure)}/assignees`),
     putAssignees: (procedure: string, assignees: Record<string, TodoAssignee>) =>

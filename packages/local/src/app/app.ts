@@ -130,6 +130,16 @@ import {
   testLlmConnection,
   validateLlm,
 } from "../services/llm-settings.js";
+import {
+  abortPlan,
+  generatePlanTree,
+  hasRunningPlan,
+  readPlan,
+  validateTree,
+  writePlan,
+  type PlanRecord,
+  type PlanTree,
+} from "../services/plan.js";
 import { isDraftLockAlive } from "../services/draft-lock.js";
 import { appendEvent } from "../services/events-log.js";
 import { refreshLessons } from "../services/lessons-agg.js";
@@ -4115,6 +4125,122 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       ...(this.agentDeps.baseUrl ? { baseUrl: this.agentDeps.baseUrl } : {}),
       ...(this.agentDeps.fetchImpl ? { fetchImpl: this.agentDeps.fetchImpl } : {}),
     });
+  }
+
+  private planControllers = new Map<string, AbortController>();
+
+  /** M17-2: LLM 계획 생성 시작. */
+  async createPlan(input: { request: string }): Promise<{ planId: string; sessionId?: string }> {
+    const request = String(input.request ?? "").trim();
+    if (!request) throw pfError("bad_request", "요청이 필요합니다");
+    if (hasRunningPlan(this.procforgeDir)) throw pfError("conflict", "실행 중인 계획이 있습니다");
+    const planId = randomUUID();
+    const rec: PlanRecord = {
+      planId,
+      status: "running",
+      request,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    writePlan(this.procforgeDir, rec);
+    const ctrl = new AbortController();
+    this.planControllers.set(planId, ctrl);
+    void generatePlanTree(this.procforgeDir, rec, {
+      fetchImpl: this.agentDeps.fetchImpl ?? fetch,
+      signal: ctrl.signal,
+    }).finally(() => this.planControllers.delete(planId));
+    return { planId, sessionId: rec.sessionId };
+  }
+
+  /** M17-2: 계획 상태 조회. */
+  async getPlan(input: { planId: string }): Promise<PlanRecord> {
+    const rec = readPlan(this.procforgeDir, String(input.planId ?? ""));
+    if (!rec) throw pfError("not_found", "계획을 찾을 수 없습니다");
+    return rec;
+  }
+
+  /** M17-2: 계획 취소 (opencode abort 1회). */
+  async cancelPlan(input: { planId: string }): Promise<PlanRecord> {
+    const rec = readPlan(this.procforgeDir, String(input.planId ?? ""));
+    if (!rec) throw pfError("not_found", "계획을 찾을 수 없습니다");
+    this.planControllers.get(rec.planId)?.abort();
+    await abortPlan(this.procforgeDir, rec, this.agentDeps.fetchImpl ?? fetch);
+    const next: PlanRecord = { ...rec, status: "cancelled", updatedAt: new Date().toISOString() };
+    writePlan(this.procforgeDir, next);
+    return next;
+  }
+
+  /** M17-2: 미리보기 트리를 실제 절차서로 저장한다. */
+  async savePlan(input: {
+    planId: string;
+    tree: PlanTree;
+    name: string;
+    assignees?: Record<string, { kind: string; name?: string }>;
+  }): Promise<{ name: string; sessionId: string }> {
+    const rec = readPlan(this.procforgeDir, String(input.planId ?? ""));
+    if (!rec) throw pfError("not_found", "계획을 찾을 수 없습니다");
+    const tree = validateTree(input.tree);
+    const name = String(input.name ?? "").trim();
+    if (!name) throw pfError("bad_request", "이름이 필요합니다");
+    const catalog = [{ server: "sample", name: "echo", inputSchema: { type: "object" }, schemaHash: "h" }] as never;
+    const tool = { server: "sample", name: "echo" };
+    const started = await this.core.pfStart({ request: tree.goal, toolCatalog: catalog, params: {} });
+    const sid = started.session.id;
+    let counter = 0;
+    const assignees: Record<string, { kind: string; name?: string }> = { ...(input.assignees ?? {}) };
+    const collectAssignees = (nodeId: string, t: PlanTree): void => {
+      if (t.assignee) assignees[nodeId] = t.assignee;
+      (t.children ?? []).forEach((c, i) => collectAssignees(`${nodeId}.${i + 1}`, c));
+    };
+    collectAssignees("1", tree);
+    const build = async (nodeId: string, t: PlanTree, rev: number): Promise<number> => {
+      if (!t.children || t.children.length === 0) {
+        counter += 1;
+        const script = `plan-step-${counter}.py`;
+        writeFileSync(
+          join(this.projectRoot, script),
+          `import json\nprint(json.dumps({"ok": True, "goal": ${JSON.stringify(t.goal)}}))\n`,
+          "utf8",
+        );
+        await this.core.pfReport({
+          sessionId: sid,
+          nodeId,
+          tool,
+          args: {},
+          resultSummary: "ok",
+          selfVerdict: "pass",
+          selfReason: "plan",
+        });
+        await this.core.pfResolve({
+          sessionId: sid,
+          nodeId,
+          decision: "leaf",
+          tool,
+          argSpecs: { script: { kind: "script", file: script, runtime: "python" } } as never,
+        });
+        const s2 = await this.core.getSession(sid);
+        return s2.revision;
+      }
+      const split = await this.core.pfResolve({
+        sessionId: sid,
+        nodeId,
+        decision: "split",
+        children: t.children.map((c) => ({ goal: c.goal })),
+      });
+      void split;
+      let cur = rev + 1;
+      for (let i = 0; i < t.children.length; i++) {
+        cur = await build(`${nodeId}.${i + 1}`, t.children[i]!, cur);
+      }
+      return cur;
+    };
+    await build("1", tree, started.session.revision ?? 0);
+    await this.finalize({ sessionId: sid, name });
+    if (Object.keys(assignees).length > 0) {
+      this.saveAssignees({ procedure: name, assignees });
+    }
+    writePlan(this.procforgeDir, { ...rec, procforgeSessionId: sid, updatedAt: new Date().toISOString() });
+    return { name, sessionId: sid };
   }
 
   /** M16-U: 빈 작업 폴더에 바로 실행 가능한 예제 2개를 만든다. */

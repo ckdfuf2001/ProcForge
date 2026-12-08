@@ -49,6 +49,10 @@ export type UiApp = Pick<
   | "saveLlmSettings"
   | "testLlmSettings"
   | "listLlmModels"
+  | "createPlan"
+  | "getPlan"
+  | "cancelPlan"
+  | "savePlan"
   | "getProcedureNodes"
   | "listRuns"
   | "listRunNodes"
@@ -495,6 +499,36 @@ export async function createUiServer(opts: {
         }
         if (req.method === "POST" && url.pathname === "/api/settings/llm/test") {
           send(res, await opts.app.testLlmSettings());
+          return;
+        }
+        // M17-2: 내장 분해 계획.
+        if (req.method === "POST" && url.pathname === "/api/plan") {
+          const body = (await readJsonBody(req, res)) ?? {};
+          send(res, await opts.app.createPlan({ request: String((body as { request?: unknown }).request ?? "") }));
+          return;
+        }
+        const mPlanGet = /^\/api\/plan\/([^/]+)$/.exec(url.pathname);
+        if (req.method === "GET" && mPlanGet) {
+          send(res, await opts.app.getPlan({ planId: pathId(mPlanGet[1], "planId") }));
+          return;
+        }
+        const mPlanCancel = /^\/api\/plan\/([^/]+)\/cancel$/.exec(url.pathname);
+        if (req.method === "POST" && mPlanCancel) {
+          send(res, await opts.app.cancelPlan({ planId: pathId(mPlanCancel[1], "planId") }));
+          return;
+        }
+        const mPlanSave = /^\/api\/plan\/([^/]+)\/save$/.exec(url.pathname);
+        if (req.method === "POST" && mPlanSave) {
+          const body = (await readJsonBody(req, res)) ?? {};
+          send(
+            res,
+            await opts.app.savePlan({
+              planId: pathId(mPlanSave[1], "planId"),
+              tree: (body as { tree: never }).tree,
+              name: String((body as { name?: unknown }).name ?? ""),
+              assignees: (body as { assignees?: Record<string, { kind: string; name?: string }> }).assignees,
+            }),
+          );
           return;
         }
         // M16-1: 과거 run 목록 (이력 탭). limit 기본 50·상한 200, before 커서.
