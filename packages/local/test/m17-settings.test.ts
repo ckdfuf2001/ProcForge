@@ -56,7 +56,7 @@ beforeEach(async () => {
   });
   await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
   const addr = server!.address();
-  if (!addr || typeof addr === "string") throw new Error("fake listen ?�패");
+  if (!addr || typeof addr === "string") throw new Error("fake listen ?�패");
   base = `http://127.0.0.1:${addr.port}`;
 });
 
@@ -75,8 +75,8 @@ function mkApp(llm?: { provider: string; baseUrl: string; model?: string }): Pro
   });
 }
 
-describe("M17-1 LLM ?�정", () => {
-  it("?�?�·마?�킹·기본�?, async () => {
+describe("M17-1 LLM ?�정", () => {
+  it("save and mask with defaults", async () => {
     const app = mkApp();
     expect(await app.getLlmSettings()).toEqual({ provider: "opencode", baseUrl: "http://127.0.0.1:5552" });
     await app.saveLlmSettings({
@@ -88,7 +88,7 @@ describe("M17-1 LLM ?�정", () => {
     expect(existsSync(join(pfdir, "settings.json"))).toBe(true);
   }, 30000);
 
-  it("?�식 ?�류??400", async () => {
+  it("?�식 ?�류??400", async () => {
     const app = mkApp();
     await expect(app.saveLlmSettings({ llm: { provider: "bogus", baseUrl: base } })).rejects.toMatchObject({
       code: "bad_request",
@@ -98,7 +98,7 @@ describe("M17-1 LLM ?�정", () => {
     });
   }, 30000);
 
-  it("test ?�공·?�패?� models 목록", async () => {
+  it("test ?�공·?�패?� models 목록", async () => {
     const app = mkApp();
     await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
     const ok = await app.testLlmSettings();
@@ -110,7 +110,7 @@ describe("M17-1 LLM ?�정", () => {
     await expect(app.testLlmSettings()).rejects.toMatchObject({ code: "bad_request" });
   }, 30000);
 
-  it("agent가 settings??baseUrl·model???�용", async () => {
+  it("agent가 settings??baseUrl·model???�용", async () => {
     const app = mkApp();
     await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
     const started = await app.core.pfStart({
@@ -178,7 +178,8 @@ describe("M17-1 LLM ?�정", () => {
         if (status === "done" || status === "failed" || status === "cancelled") break;
         await new Promise((r) => setTimeout(r, 200));
       }
-      expect(status).toBe("done");`n    console.error("DBG bodies=", JSON.stringify(bodies));`n    expect(bodies.some((b) => b.includes('"providerID":"opencode"') && b.includes('"modelID":"build-max"'))).toBe(true);
+      expect(status).toBe("done");
+      expect(bodies.some((b) => b.includes('"providerID":"opencode"') && b.includes('"modelID":"build-max"'))).toBe(true);
     } finally {
       await srv.close();
     }
