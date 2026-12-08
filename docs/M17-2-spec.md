@@ -1,26 +1,29 @@
-# M17-2 사양 — 내장 분해 엔진 (기준 HEAD 6c47c62)
+# M17-2 사양 — 내장 분해 엔진 (독립 서비스)
 
 ## §0 실측
 
-- 분해 프롬프트 본문은 `packages/local/src/app/app.ts:220 PROMPT_TEXT`(14줄)로, `packages/local/src/server.ts:615`의 `procforge_decompose` 프롬프트가 그대로 반환한다. 요청이 있으면 `PROMPT_TEXT + "\n\n요청: <request>"` 형태다.
-- 사람 확인이 필요한 도구: `pf_confirm_leaf`(external은 `pf_ask_human`+`pf_approve` 선행), `pf_finalize`, `pf_ask_human`. 무인으로 끝까지 가는 흐름은 `pf_start → pf_split → pf_next/pf_report → pf_confirm_leaf → pf_finalize`이며, external/script는 승인 게이트가 걸린다.
-- opencode serve(5552) 실측: `POST /session` 무인증 200, 메시지에 `model:{providerID,modelID}`를 넣으면 응답 `info.modelID/providerID`에 그대로 반영된다(예: `deepseek-v4.1-flash-free`/`opencode`). 제공자 모델 목록은 `GET /config/providers`의 `providers[].id`와 `models` 키들이다.
-- `ensureServerAuth` 구현은 이 실행 환경에서 소스 원문을 확인하지 못했습니다(Temp의 webui 복사본이 비어 있음). 다만 로컬 serve는 인증 헤더 없이도 세션 생성·메시지 전송이 동작함을 실측으로 확인했습니다.
-- **차단 발견**: 실행 중인 opencode serve(5552)의 `GET /config`에 등록된 MCP는 `powerpoint`, `doc-reader`, `playwright`뿐이며 Proof MCP가 등록돼 있지 않습니다. 이 상태에서는 opencode가 pf_* 도구를 부르지 못하고 분해가 진행되지 않습니다.
+- 분해 프롬프트 본문: `packages/local/src/app/app.ts:229 PROMPT_TEXT`(14줄). `server.ts:615`의 `procforge_decompose`가 같은 본문을 반환한다.
+- App 메서드 대응: `pf_split`→`app.ts:1273 split`, `pf_confirm_leaf`→`app.ts:1001 confirmLeaf`, `pf_finalize`→`app.ts:2405 finalize`, `pf_start`→`app.ts:604 start`. MCP 없이 내부 함수만으로 JSON 트리 → 세션 생성 → split → confirm → finalize 흐름을 끝까지 호출할 수 있다.
+- 막히는 지점: `finalize`는 `needs_reverify` 노드가 있으면 확정 금지(`app.ts:2408`). external 노드는 `pf_approve` 선행 없이는 확정할 수 없고, 무인 실행은 `approvals.json` 일치 없이는 막힌다.
+- 5552 텍스트 전용 실측: 모델 지정(`model{providerID,modelID}`) 메시지에서 도구 part 없이 텍스트만 돌아왔으나, 짧은 요청에는 JSON이 아닌 되물음이 돌아왔다. 도구 끄기 필드는 확인되지 않았고, JSON 강제는 프롬프트+재요청으로 보장한다.
 
 ## §1 설계
 
-- `POST /api/plan { request }` → `planId`를 발급하고, 서버 안에서 opencode 세션을 만든 뒤 `procforge_decompose` 프롬프트 원문 + 요청을 메시지로 전송한다.
-- opencode가 Proof MCP 도구(21개)로 분해·실행을 진행하고, Proof는 1초 간격으로 세션 상태(`GET /session/status`)를 폴링해 진행률을 화면에 표시한다. 절차서가 저장되면 `procedureSessionId`를 노출한다.
-- 기록은 `.procforge/plans/<planId>.json`에 남기고, 동시 실행은 1개로 제한한다(실행 중이면 `conflict`).
-- 취소는 opencode abort를 1회 호출한다.
+- `POST /api/plan { request }` → `planId` 발급, `.procforge/plans/<planId>.json`에 기록(동시 1개, 실행 중이면 `conflict`).
+- 서버가 LLM에 직접 요청해 JSON 계획을 받는다. 프롬프트는 `PROMPT_TEXT` 원문 + "JSON 트리로만 답하라" + 요청 + 출력 스키마 예시를 결합한다.
+- 응답 JSON을 스키마 검증한다(goal·children 필수). 실패하면 짧은 교정 지시와 함께 1회 재요청한다. 재요청도 실패하면 `failed`로 확정하고 한국어 오류 1줄을 남긴다.
+- 검증된 트리는 `GET /api/plan/:id`의 `tree`로 돌려줘 화면 미리보기에서 이름·담당을 수정할 수 있게 한다.
+- 저장은 별도 단계다: `POST /api/plan/:id/save { tree, name, assignees? }` → 내부 함수로 세션 생성·split·confirm·finalize를 끝까지 호출해 절차서를 저장하고 이름을 반환한다.
+- 취소: `POST /api/plan/:id/cancel` — opencode면 abort 1회, openai-compatible이면 진행 중인 요청을 중단한다.
+- 진행 상태는 기록 파일의 `status(running|ready|failed|cancelled)`와 마지막 응답 텍스트 일부(`lastText`)로 표시한다.
 
 ## §2 범위 밖
 
-- openai-compatible 프로바이더 구현(M17-2 이후), 새 첫 화면(M17-3), 실행 시 내장 LLM 연결(M17-4).
-- webui 설정 파일 직접 수정, opencode 프로세스 기동/종료.
+- opencode가 Proof MCP로 분해하는 경로(선택 기능, 별도 배치).
+- 웹 설정 파일 직접 편집, opencode 프로세스 기동/종료.
+- 새 첫 화면의 전면 교체(M17-3), 실행 시 내장 LLM 연결(M17-4).
 
 ## §3 판정 요청
 
-1. opencode에 Proof MCP를 등록하는 절차(어느 설정 파일에 어떤 command·환경변수를 넣을지)를 알려 주세요. 이 실행 환경의 serve에는 Proof가 등록돼 있지 않아, 등록 전까지는 §1의 분해 경로를 실서버로 검증할 수 없습니다.
-2. `pf_confirm_leaf`/`pf_finalize` 등 사람 확인 도구가 걸리는 단계를 화면 승인으로 받을지, 아니면 승인 없이 자동 진행할지 정해 주세요.
+1. 확정 게이트: JSON 트리 저장 시 external/script 승인 게이트를 화면에서 미리 받을지, 저장 시점에 일괄 승인으로 처리할지 정해 주세요.
+2. 무료 모델의 JSON 강제 신뢰도: 재요청 1회로도 깨진 JSON이 잦으면 모델을 교체해 테스트할지 정해 주세요.

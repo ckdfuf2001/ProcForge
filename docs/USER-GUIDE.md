@@ -33,30 +33,17 @@ proof --version
 (전역 bin 미등록 안내 또는 인자 오류). 그때는 `pnpm setup`으로 PATH를 고치거나
 위 `npm link`·직접 실행을 쓰세요.
 
-## 2. OpenCode 등록
+## 2. 바로 시작 (단독 사용)
 
-프로젝트 루트의 `opencode.json`에 Proof MCP를 등록합니다.
-`<REPO>`는 Proof 체크아웃 경로, `<저장소 경로>`는 `.procforge/`를 둘 곳입니다.
+순서는 설치(§1) → UI 띄우기 → 설정(모델) → 새 할 일 → 실행입니다. MCP 등록은 맨 뒤 선택 사항입니다.
 
-```json
-{
-  "mcp": {
-    "proof": {
-      "type": "local",
-      "command": ["node", "<REPO>/packages/local/dist/main.js", "."],
-      "enabled": true,
-      "environment": {
-        "PROOF_DIR": "<저장소 경로>",
-        "PROCFORGE_DIR": "<저장소 경로>"
-      }
-    }
-  }
-}
+```powershell
+pnpm pf ui --port 5600 --dir F:\pf-try --open
 ```
 
-- `PROOF_DIR`와 `PROCFORGE_DIR`는 같은 값을 씁니다.
-- 등록·수정 뒤에는 OpenCode를 재시작합니다 (MCP는 시작할 때 연결됩니다).
-- 동작 확인 버전: OpenCode 1.18.32 (Basic auth 포함, 1.18.18은 미검증).
+- 화면 상단 **설정**에서 제공자·주소·모델을 정하고 연결 테스트를 확인합니다.
+- 할 일 탭 맨 위 **새 할 일** 입력창에 요청을 쓰고 만들면 계획이 JSON으로 생성됩니다.
+- 미리보기에서 이름·담당을 고친 뒤 **절차서로 저장**하고, 목록에서 실행합니다.
 
 ## 3. 첫 절차서 만들기
 
@@ -226,3 +213,26 @@ node scripts/tmp-clean.mjs --apply
   (또는 `POST /api/procedures/:name/lessons/refresh`). 실행 중에는
   conflict(409)로 거부됩니다 (끝나고 다시 누르세요).
 - 재finalize해도 `lessons.md`와 `history/`는 그대로 보존됩니다.
+
+## 선택: opencode 채팅 연동 (MCP 등록)
+
+단독 사용에는 필요 없습니다. OpenCode 대화창에서 분해하려면 프로젝트 루트 `opencode.json`에 Proof MCP를 등록하세요.
+
+```json
+{
+  "mcp": {
+    "proof": {
+      "type": "local",
+      "command": ["node", "<REPO>/packages/local/dist/main.js", "."],
+      "enabled": true,
+      "environment": {
+        "PROOF_DIR": "<저장소 경로>",
+        "PROCFORGE_DIR": "<저장소 경로>"
+      }
+    }
+  }
+}
+```
+
+- `PROOF_DIR`와 `PROCFORGE_DIR`는 같은 값을 씁니다.
+- 등록·수정 뒤에는 OpenCode를 재시작합니다 (MCP는 시작할 때 연결됩니다).
