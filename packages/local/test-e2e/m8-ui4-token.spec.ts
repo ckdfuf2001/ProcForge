@@ -66,6 +66,7 @@ test("(4) #t=xxx 옛 주소로 열어도 화면 정상", async ({ page }) => {
   const sid = await seedTwoLeaves(h);
   await page.goto(`${h.ui.url}/#t=xxx`);
   await expect(page.getByRole("heading", { name: "Proof", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "세션", exact: true }).click();
   await expect(page.getByRole("button", { name: sid.slice(0, 8), exact: true })).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
 });
