@@ -1297,6 +1297,7 @@ async function execNodeInner(
         ...(opts.agentBaseUrl ? { baseUrl: opts.agentBaseUrl } : {}),
         ...(opts.agentFetch ? { fetchImpl: opts.agentFetch } : {}),
         ...(opts.agentPollMs !== undefined ? { pollMs: opts.agentPollMs } : {}),
+        ...(opts.agentModel ? { model: opts.agentModel } : {}),
         timeoutMs:
           (n as { timeoutMs?: number }).timeoutMs ?? opts.agentTimeoutMs ?? AGENT_TIMEOUT_MS,
         isCancelled: opts.isRunCancelled,

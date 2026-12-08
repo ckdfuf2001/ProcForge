@@ -45,6 +45,10 @@ export type UiApp = Pick<
   | "listActiveRuns"
   | "listAgents"
   | "createSamples"
+  | "getLlmSettings"
+  | "saveLlmSettings"
+  | "testLlmSettings"
+  | "listLlmModels"
   | "getProcedureNodes"
   | "listRuns"
   | "listRunNodes"
@@ -473,6 +477,24 @@ export async function createUiServer(opts: {
         // M16-U: 빈 폴더에 예제 작업 생성.
         if (req.method === "POST" && url.pathname === "/api/samples") {
           send(res, await opts.app.createSamples());
+          return;
+        }
+        // M17-1: LLM 설정.
+        if (req.method === "GET" && url.pathname === "/api/settings/llm") {
+          send(res, await opts.app.getLlmSettings());
+          return;
+        }
+        if (req.method === "GET" && url.pathname === "/api/settings/llm/models") {
+          send(res, { models: await opts.app.listLlmModels() });
+          return;
+        }
+        if (req.method === "PUT" && url.pathname === "/api/settings/llm") {
+          const body = (await readJsonBody(req, res)) ?? {};
+          send(res, await opts.app.saveLlmSettings({ llm: (body as { llm?: unknown }).llm }));
+          return;
+        }
+        if (req.method === "POST" && url.pathname === "/api/settings/llm/test") {
+          send(res, await opts.app.testLlmSettings());
           return;
         }
         // M16-1: 과거 run 목록 (이력 탭). limit 기본 50·상한 200, before 커서.

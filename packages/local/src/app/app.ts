@@ -121,6 +121,15 @@ import {
   toHashable,
 } from "../services/approvals.js";
 import { listAgents as listOpencodeAgents } from "../services/agent-client.js";
+import {
+  loadLlmSettings,
+  listLlmModels,
+  parseModel,
+  publicLlm,
+  saveLlmSettings,
+  testLlmConnection,
+  validateLlm,
+} from "../services/llm-settings.js";
 import { isDraftLockAlive } from "../services/draft-lock.js";
 import { appendEvent } from "../services/events-log.js";
 import { refreshLessons } from "../services/lessons-agg.js";
@@ -2315,9 +2324,7 @@ export class ProcForgeApp {
       changed: (a.changed as boolean | undefined) ?? false,
       // M6.1-2: 원격 core면 하이드레이트 후 실행 (inprocess는 동일 상태라 무해).
       core: this.core,
-      ...(this.agentDeps.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl } : {}),
-      ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
-      ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
+      ...this.agentRunOptions(),
     });
     const reportPath = join(
       this.procforgeDir,
@@ -4063,6 +4070,45 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
    * M7-5-4: 실행 화면의 절차서 목록. `procedures/<name>/procedure.json` 만 읽는다
    * (손상된 항목은 목록에서 숨긴다 — 화면이 깨지지 않게).
    */
+  /** M17-1: agent 실행에 넘길 주소·모델 (주입이 우선, 없으면 settings, 없으면 상수). */
+  private agentRunOptions(): {
+    agentBaseUrl?: string;
+    agentFetch?: typeof fetch;
+    agentPollMs?: number;
+    agentModel?: { providerID: string; modelID: string };
+  } {
+    const llm = loadLlmSettings(this.procforgeDir);
+    return {
+      ...(this.agentDeps.baseUrl ?? llm.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl ?? llm.baseUrl } : {}),
+      ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
+      ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
+      ...(() => {
+        const m = parseModel(llm.model, llm.provider);
+        return m ? { agentModel: m } : {};
+      })(),
+    };
+  }
+
+  /** M17-1: LLM 설정 조회 (키는 앞 4자+*** 로 가린다). */
+  async getLlmSettings(): Promise<ReturnType<typeof publicLlm>> {
+    return publicLlm(loadLlmSettings(this.procforgeDir));
+  }
+
+  /** M17-1: LLM 설정 저장. */
+  async saveLlmSettings(input: { llm: unknown }): Promise<ReturnType<typeof publicLlm>> {
+    return publicLlm(saveLlmSettings(this.procforgeDir, validateLlm(input.llm)));
+  }
+
+  /** M17-1: LLM 연결 테스트. */
+  async testLlmSettings(): Promise<{ ok: true; ms: number }> {
+    return testLlmConnection(loadLlmSettings(this.procforgeDir), this.agentDeps.fetchImpl ?? fetch);
+  }
+
+  /** M17-1: 제공자별 모델 목록. */
+  async listLlmModels(): Promise<{ provider: string; models: string[] }[]> {
+    return listLlmModels(loadLlmSettings(this.procforgeDir), this.agentDeps.fetchImpl ?? fetch);
+  }
+
   /** M16-6: opencode /agent 목록. 실패 시 빈 배열과 reason. */
   async listAgents(): Promise<{ agents: { name: string }[]; reason?: string }> {
     return listOpencodeAgents({
@@ -5205,9 +5251,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       approvedNodeIds: st.approved,
       // M6.1-2: 원격 core면 하이드레이트 후 실행.
       core: this.core,
-      ...(this.agentDeps.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl } : {}),
-      ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
-      ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
+      ...this.agentRunOptions(),
       // M7-5-a: 실제 실행 중인 자식 pid 를 이 run 에 등록한다. 취소는 이 목록의
       // 트리를 죽인다 — 등록이 없으면 취소해도 프로세스가 산다.
       onScriptChild: (pid: number) => {

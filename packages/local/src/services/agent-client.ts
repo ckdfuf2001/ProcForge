@@ -10,6 +10,7 @@ export type AgentRunInput = {
   fetchImpl?: typeof fetch;
   pollMs?: number;
   timeoutMs?: number;
+  model?: { providerID: string; modelID: string };
   isCancelled?: () => boolean;
   onSession?: (sessionId: string) => void;
   onAbortFailure?: (reason: string) => void;
@@ -168,6 +169,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
       body: JSON.stringify({
         parts: [{ type: "text", text: input.prompt }],
         agent: input.name,
+        ...(input.model ? { model: input.model } : {}),
       }),
       signal: ctrl.signal,
     });

@@ -300,6 +300,17 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** 쓰기: PUT + JSON (M17-1 settings) */
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(path, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw await fail(path, r);
+  return (await r.json()) as T;
+}
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path);
   if (!r.ok) throw await fail(path, r);
@@ -321,6 +332,12 @@ export const api = {
   post,
   sessions: () => get<{ sessions: SessionRow[] }>("/api/sessions"),
   store: () => get<StoreInfo>("/api/store"),
+  llmSettings: () =>
+    get<{ provider: string; baseUrl: string; model?: string; apiKeyMasked?: string }>("/api/settings/llm"),
+  llmModels: () => get<{ models: { provider: string; models: string[] }[] }>("/api/settings/llm/models"),
+  saveLlmSettings: (llm: { provider: string; baseUrl: string; apiKey?: string; model?: string }) =>
+    put<{ provider: string; baseUrl: string; model?: string; apiKeyMasked?: string }>("/api/settings/llm", { llm }),
+  testLlmSettings: () => post<{ ok: true; ms: number }>("/api/settings/llm/test", {}),
   pairings: () => get<Pairings>("/api/pairings"),
   tree: (sid: string) => get<TreeResponse>(`/api/sessions/${encodeURIComponent(sid)}/tree`),
   // M8-ui2: 분해 라운드 이력 (읽기 전용)

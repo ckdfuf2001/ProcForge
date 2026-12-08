@@ -59,6 +59,29 @@ export function App() {
     nodeId: string;
     n: number;
   } | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [llmProvider, setLlmProvider] = useState("opencode");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("http://127.0.0.1:5552");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmModels, setLlmModels] = useState<string[]>([]);
+  const [llmTestResult, setLlmTestResult] = useState<string | null>(null);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    void (async () => {
+      try {
+        const s = await api.llmSettings();
+        setLlmProvider(s.provider);
+        setLlmBaseUrl(s.baseUrl);
+        setLlmModel(s.model ?? "");
+        const m = await api.llmModels();
+        setLlmModels(m.models.flatMap((p) => p.models.map((id) => `${p.provider}/${id}`)));
+      } catch {
+        // 설정 불러오기 실패는 패널 안에서 다시 시도할 수 있다.
+      }
+    })();
+  }, [showSettings]);
 
   const openNode = (sessionId: string, nodeId: string) => {
     setTab("sessions");
@@ -120,11 +143,91 @@ export function App() {
             <span className="store-label">저장소</span>
             <code>{store.storeDir}</code>
           </div>
+          <button className="btn btn-ghost" type="button" onClick={() => setShowSettings((v) => !v)}>
+            설정
+          </button>
           <button className="btn btn-ghost" type="button" onClick={reload}>
             다시 불러오기
           </button>
         </div>
       </header>
+      {showSettings && (
+        <section className="panel" data-testid="pf-settings" aria-label="LLM 설정">
+          <label>
+            제공자{" "}
+            <select
+              data-testid="pf-llm-provider"
+              value={llmProvider}
+              onChange={(e) => setLlmProvider(e.target.value)}
+            >
+              <option value="opencode">OpenCode</option>
+              <option value="openai-compatible">OpenAI 호환</option>
+            </select>
+          </label>{" "}
+          <label>
+            주소{" "}
+            <input
+              data-testid="pf-llm-baseurl"
+              value={llmBaseUrl}
+              onChange={(e) => setLlmBaseUrl(e.target.value)}
+            />
+          </label>{" "}
+          <label>
+            모델{" "}
+            <select data-testid="pf-llm-model" value={llmModel} onChange={(e) => setLlmModel(e.target.value)}>
+              <option value="" />
+              {llmModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>{" "}
+          <button
+            type="button"
+            data-testid="pf-llm-test"
+            disabled={settingsBusy}
+            onClick={() =>
+              void (async () => {
+                setSettingsBusy(true);
+                setLlmTestResult(null);
+                try {
+                  const r = await api.testLlmSettings();
+                  setLlmTestResult(`연결됨 (${r.ms}ms)`);
+                } catch (e) {
+                  setLlmTestResult(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setSettingsBusy(false);
+                }
+              })()
+            }
+          >
+            연결 테스트
+          </button>{" "}
+          <button
+            type="button"
+            data-testid="pf-llm-save"
+            disabled={settingsBusy}
+            onClick={() =>
+              void (async () => {
+                setSettingsBusy(true);
+                try {
+                  await api.saveLlmSettings({ provider: llmProvider, baseUrl: llmBaseUrl, model: llmModel || undefined });
+                  setLlmTestResult("저장됨");
+                } catch (e) {
+                  setLlmTestResult(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setSettingsBusy(false);
+                }
+              })()
+            }
+          >
+            저장
+          </button>
+          <p className="muted">키는 로컬 파일에 평문으로 저장됩니다.</p>
+          {llmTestResult && <p role="status">{llmTestResult}</p>}
+        </section>
+      )}
       {store.duplicateWarning && (
         <div className="alert alert-warn" role="alert">경고: {store.duplicateWarning}</div>
       )}

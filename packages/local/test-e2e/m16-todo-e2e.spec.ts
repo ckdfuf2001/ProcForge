@@ -236,6 +236,33 @@ test("⑧ agent 배지 선택(가짜 opencode 서버)", async ({ page }) => {
   }
 });
 
+test("M17-1 설정 화면에서 연결 테스트", async ({ page }) => {
+  const fake = createServer((req, res) => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (p === "/config/providers") {
+      return res.end(JSON.stringify({ providers: [{ id: "opencode", models: { "build-max": {} } }], default: {} }));
+    }
+    return res.end("{}");
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
+  const port = (fake.address() as { port: number }).port;
+  try {
+    h = await setup();
+    await h.app.saveLlmSettings({
+      llm: { provider: "opencode", baseUrl: `http://127.0.0.1:${port}`, model: "opencode/build-max" },
+    });
+    await visit(page);
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    await expect(page.getByTestId("pf-llm-provider")).toHaveValue("opencode", { timeout: 15000 });
+    await expect(page.getByTestId("pf-llm-baseurl")).toHaveValue(`http://127.0.0.1:${port}`);
+    await page.getByTestId("pf-llm-test").click();
+    await expect(page.getByText(/연결됨/)).toBeVisible({ timeout: 15000 });
+  } finally {
+    await new Promise<void>((r) => fake.close(() => r()));
+  }
+});
+
 test("M17-0 ① 실행 전 트리와 담당 드롭다운 변경", async ({ page }) => {
   h = await setup();
   await seed(h, "todo-preview");

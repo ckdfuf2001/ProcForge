@@ -53,6 +53,8 @@ export type RunOptions = {
   agentPollMs?: number;
   /** M16-6: 타임아웃 테스트용 기본값 재정의(노드 timeoutMs가 우선) */
   agentTimeoutMs?: number;
+  /** M17-1: settings 모델 (provider/model) */
+  agentModel?: { providerID: string; modelID: string };
 };
 
 export type NodeResultStatus =
