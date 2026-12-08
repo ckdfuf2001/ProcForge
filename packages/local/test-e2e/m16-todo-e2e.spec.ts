@@ -330,6 +330,54 @@ test("M17-0 ③ 작업 목록 클릭 선택", async ({ page }) => {
   await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("todo-list-b");
 });
 
+test("M17-2 새 할 일 → 저장 → 실행 100%", async ({ page }) => {
+  const fake = createServer((req, res) => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (p === "/session") return res.end(JSON.stringify({ id: "ses-plan" }));
+    if (p === "/session/status") return res.end(JSON.stringify({}));
+    if (p === "/session/ses-plan/message" && req.method === "POST") return res.end("{}");
+    if (p === "/session/ses-plan/message") {
+      return res.end(
+        JSON.stringify([
+          {
+            info: { role: "assistant" },
+            parts: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  goal: "날짜 쓰기",
+                  children: [{ goal: "파일 쓰기" }, { goal: "확인" }],
+                }),
+              },
+            ],
+          },
+        ]),
+      );
+    }
+    return res.end("{}");
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
+  const port = (fake.address() as { port: number }).port;
+  try {
+    h = await setup();
+    await h.app.saveLlmSettings({
+      llm: { provider: "opencode", baseUrl: `http://127.0.0.1:${port}`, model: "opencode/build-max" },
+    });
+    await visit(page);
+    await page.getByTestId("pf-plan-request").fill("hello.txt에 날짜 쓰기");
+    await page.getByTestId("pf-plan-create").click();
+    await expect(page.getByTestId("pf-plan-goal").first()).toBeVisible({ timeout: 20000 });
+    await page.getByTestId("pf-plan-name").fill("date-write");
+    await page.getByTestId("pf-plan-save").click();
+    await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("date-write", { timeout: 15000 });
+    await page.getByTestId("pf-todo-start").click();
+    await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 30000 });
+  } finally {
+    await new Promise<void>((r) => fake.close(() => r()));
+  }
+});
+
 test("M17-0 ② 승인 대기 → 승인하고 계속 → 완료", async ({ page }) => {
   const fake = createServer((req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
