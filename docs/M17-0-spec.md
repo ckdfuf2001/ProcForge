@@ -19,11 +19,9 @@
 - `POST /api/plan { request }` → 서버 안에서 LLM 도구 호출 루프를 돈다. 도구 정의는 MCP 도구 스키마(`server.ts`의 각 도구 config)를 재사용하고, 실행은 `App` 메서드를 직접 호출한다(기존 `H()` 디스패치와 같은 1:1 매핑).
 - 진행 상태는 기존 events/로그로 화면에 실시간 표시하고, 결과는 절차서(`procedures/<이름>/procedure.json`)로 저장한다.
 - 최대 반복 횟수(예: 200)와 토큰 상한은 상수로 두고, run 취소와 같은 방식으로 취소할 수 있게 한다.
-- OpenCode 도구가 필요한 단계(`pf_next` 지침 → 실제 도구 실행 → `pf_report`)의 처리 선택지:
-  1. 제외: 스크립트·http만 실행하는 노드로 제한하고, 파일 편집·검색이 필요한 작업을 사람/AI 담당으로 돌린다.
-  2. opencode provider일 때만: LLM이 opencode 세션에서 도구를 실행하고 결과를 보고하게 한다.
-  3. 사람 담당으로 대체: 실행이 필요한 노드를 human으로 두고 사람이 결과를 입력하게 한다.
-  (M17-2 설계 시 확정)
+- OpenCode 도구가 필요한 단계(`pf_next` 지침 → 실제 도구 실행 → `pf_report`)의 처리 방식(판정 확정):
+  - `provider: "opencode"`일 때: Proof가 opencode 세션을 만들고 `procforge_decompose` 프롬프트를 보내며, opencode가 Proof MCP 도구로 분해·실행한다. 이때 Proof MCP 등록이 필요합니다(opencode.json에 `proof` MCP 등록, `docs/USER-GUIDE.md` §2 참조). 도구 실행이 필요한 노드도 opencode가 그대로 실행합니다.
+  - `provider: "openai-compatible"`일 때: 내장 루프가 분해를 담당하고, 실제 도구 실행이 필요한 노드는 human으로 바꿉니다(사람이 결과를 입력). 스크립트 노드는 내장 엔진이 그대로 실행할 수 있습니다.
 
 ## §3 새 첫 화면 (M17-3)
 
@@ -36,8 +34,8 @@
 - M17-1에서 구현할 설정 API·저장 본체, M17-2의 실제 루프, M17-3의 첫 화면 교체, M17-4의 실행 시 내장 LLM 연결.
 - M16-7 webui 메뉴 통합, Basic auth, 타임아웃 grace, 보안 재검토(M17 이후).
 
-## §5 판정 요청 (최대 3)
+## §5 판정 결과
 
-1. §2의 OpenCode 도구 필요 단계 처리 — 위 세 선택지 중 하나로 확정해 주세요(기본값 제안: 2, opencode provider일 때만 허용, 아니면 제외).
-2. `provider: "opencode"`일 때 baseUrl·인증 헤더(`ensureServerAuth`) 형식을 M17-1에서 실측 후 확정해도 되는지요? (현재는 5552 무인증 가정)
-3. 새 첫 화면의 기본 탭을 "할 일 목록"으로 고정하고 세션/실행 화면을 "고급"으로 옮기는 배치를 M17-3으로 두는 것으로 확정해도 되는지요?
+1. provider별 도구 실행 방식: opencode 프로바이더에서는 Proof MCP을 통한 opencode 실행을 허용하고, openai-compatible에서는 도구 실행 노드를 human으로 대체한다(위 §2 확정안).
+2. opencode 인증: 생략(무인증) 가정으로 확정한다. 기본 baseUrl `http://127.0.0.1:5552`, 모델 지정은 메시지 본문의 `model: { providerID, modelID }` 필드로 전달한다.
+3. 새 첫 화면 배치는 M17-3 배치로 확정한다.
