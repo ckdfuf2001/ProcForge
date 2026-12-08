@@ -3774,11 +3774,16 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const st = readRunState(this.procforgeDir, runId);
     if (!st) throw pfError("not_found", `run ${runId} not found`);
     const events = readNodeEvents(this.procforgeDir, runId).map((x) => x.event);
-    let results: { nodeId: string; status: string; detail?: string }[] = [];
+    let results: {
+      nodeId: string;
+      status: string;
+      detail?: string;
+      output?: { text: string; sessionId: string };
+    }[] = [];
     try {
       const raw = JSON.parse(
         readFileSync(join(this.procforgeDir, "runs", runId, "report.json"), "utf8"),
-      ) as { results?: { nodeId: string; status: string; detail?: string }[] };
+      ) as { results?: typeof results };
       if (Array.isArray(raw.results)) results = raw.results;
     } catch {
       // M16 이전 run처럼 report가 없으면 state.results를 쓴다.
@@ -3814,7 +3819,48 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       assignees: this.readRunAssignees(runId, st.procedure),
       procedureNodes,
     });
+    // M17-0: 승인 대기 노드에 해시·개정번호를 붙여 화면에서 바로 승인할 수 있게 한다.
+    const waitingApproval = nodes.filter(
+      (n) => n.status === "waiting" && n.reason === "need_approval",
+    );
+    if (waitingApproval.length > 0) {
+      const session = await this.core.getSession(st.sessionId);
+      for (const n of waitingApproval) {
+        try {
+          const info = await this.uiApprovalInfo({ sessionId: st.sessionId, nodeId: n.nodeId });
+          n.approvalHash = info.approvalHash;
+          n.revision = session.revision;
+        } catch {
+          // 승인 정보 실패는 표시를 막지 않는다.
+        }
+      }
+    }
     return { runId, nodes, summary: summarizeNodes(nodes) };
+  }
+
+  /** M17-0: 실행 전 미리보기 — 절차서 구조와 저장된 담당만(상태는 대기). */
+  async getProcedureNodes(input: {
+    procedure: string;
+  }): Promise<{ nodes: RunNodeView[]; summary: NodesSummary }> {
+    const ref = String(input.procedure ?? "");
+    if (!ref || ref.includes("/") || ref.includes("\\") || ref.includes("..")) {
+      throw pfError("bad_request", "procedure 필수");
+    }
+    const { doc } = loadProcedureDoc(this.procforgeDir, ref);
+    const assignees = this.readAssigneeFile(join(this.procforgeDir, "procedures", ref, "assignees.json"));
+    const nodes: RunNodeView[] = doc.nodes.map((n) => ({
+      nodeId: n.id,
+      status: "ready",
+      assignee: assignees[n.id] ?? { kind: "tool" },
+      goal: n.goal,
+      parentId: n.parentId,
+      kind: n.kind === "map" || n.kind === "until" ? n.kind : n.children.length === 0 ? "leaf" : "group",
+      isLeaf: n.children.length === 0,
+      orphan: false,
+      stalled: false,
+    }));
+    const leaves = nodes.filter((n) => n.isLeaf && !n.orphan).length;
+    return { nodes, summary: { leaves, done: 0, percent: leaves === 0 ? null : 0 } };
   }
 
   /** M16-3: 담당자 파일을 읽는다 (없거나 손상되면 빈 객체). */

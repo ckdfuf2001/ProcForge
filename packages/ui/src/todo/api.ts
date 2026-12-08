@@ -13,6 +13,8 @@ export type TodoNode = {
   durationMs?: number;
   detail?: string;
   output?: { text: string; sessionId: string };
+  approvalHash?: string;
+  revision?: number;
   stalled: boolean;
   reason?: string;
   stallWarn?: { sinceMs: number };
@@ -121,6 +123,13 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
         body: JSON.stringify({ verdict, ...(text !== undefined ? { text } : {}) }),
       }),
     agents: () => request<{ agents: { name: string }[]; reason?: string }>("/agents"),
+    procedureNodes: (procedure: string) =>
+      request<{ nodes: TodoNode[]; summary: TodoSummary }>(`/procedures/${enc(procedure)}/nodes`),
+    approveRun: (runId: string, nodeId: string, approvalHash: string, expectedRevision: number) =>
+      request<{ runId: string; nodeId: string; approved: boolean }>(`/runs/${enc(runId)}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ nodeId, approvalHash, expectedRevision, approved: true }),
+      }),
     samples: () => request<{ created: string[] }>("/samples", { method: "POST" }),
     getAssignees: (procedure: string) =>
       request<Record<string, TodoAssignee>>(`/procedures/${enc(procedure)}/assignees`),

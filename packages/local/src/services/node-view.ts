@@ -29,6 +29,9 @@ export type RunNodeView = {
   detail?: string;
   /** M16-U-fix: agent 성공 출력 */
   output?: { text: string; sessionId: string };
+  /** M17-0: 승인 대기 시 화면 승인 버튼용 */
+  approvalHash?: string;
+  revision?: number;
   stalled: boolean;
   reason?: string;
   stallWarn?: { sinceMs: number };

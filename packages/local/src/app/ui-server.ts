@@ -45,6 +45,7 @@ export type UiApp = Pick<
   | "listActiveRuns"
   | "listAgents"
   | "createSamples"
+  | "getProcedureNodes"
   | "listRuns"
   | "listRunNodes"
   | "submitFeedback"
@@ -434,6 +435,12 @@ export async function createUiServer(opts: {
         // M7-5-4: 실행 화면 — 절차서 목록
         if (req.method === "GET" && url.pathname === "/api/procedures") {
           send(res, await opts.app.listProcedures());
+          return;
+        }
+        // M17-0: 실행 전 미리보기 노드 트리.
+        const mProcNodes = /^\/api\/procedures\/([^/]+)\/nodes$/.exec(url.pathname);
+        if (req.method === "GET" && mProcNodes) {
+          send(res, await opts.app.getProcedureNodes({ procedure: pathId(mProcNodes[1], "procedure") }));
           return;
         }
         // M16-3: 절차서 담당자 저장값 조회 (없으면 {}).

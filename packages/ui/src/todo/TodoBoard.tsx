@@ -12,6 +12,25 @@ import "./todo.css";
 
 type Active = { procedure: string; runId: string; status: string; waiting: boolean };
 
+const RUN_STATUS_LABELS: Record<string, string> = {
+  done: "완료",
+  failed: "실패",
+  cancelled: "취소",
+  suspended: "대기",
+  running: "실행 중",
+};
+
+function humanError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (msg.includes("401") || msg.includes("unauthorized")) return "인증이 필요합니다.";
+  if (msg.includes("403")) return "허가되지 않은 요청입니다.";
+  if (msg.includes("EADDRINUSE") || msg.includes("사용 중")) return "포트가 이미 사용 중입니다.";
+  if (msg.includes("failed to fetch") || msg.includes("NetworkError") || msg.includes("ECONNREFUSED")) {
+    return "서버에 연결할 수 없습니다.";
+  }
+  return msg;
+}
+
 function elapsed(node: TodoNode): string {
   if (!node.startedAt) return "";
   const end = node.endedAt ?? new Date().toISOString();
@@ -25,22 +44,23 @@ function NodeRow({
   disabled,
   override,
   agentName,
-  agentReason,
-  onToggle,
+  onSelect,
   onFeedback,
+  onApprove,
 }: {
   node: TodoNode;
   depth: number;
   disabled: boolean;
   override: TodoAssignee | undefined;
   agentName?: string;
-  agentReason?: string;
-  onToggle: (id: string) => void;
+  onSelect: (id: string, assignee: TodoAssignee) => void;
   onFeedback: (id: string, verdict: "pass" | "reject", text: string) => void;
+  onApprove?: (node: TodoNode) => void;
 }) {
   const [text, setText] = useState("");
   const [outputOpen, setOutputOpen] = useState(false);
   const waitingHuman = node.status === "waiting" && node.reason === "need_human";
+  const waitingApproval = node.status === "waiting" && node.reason === "need_approval";
   const shown = override ?? node.assignee;
   return (
     <div className="pf-todo-node" data-testid="pf-todo-node" data-node-id={node.nodeId}>
@@ -53,16 +73,28 @@ function NodeRow({
             {STALL_WARN_LABEL}
           </span>
         )}
-        <button
-          type="button"
-          className="pf-todo-badge"
-          data-testid="pf-todo-assignee"
-          disabled={disabled || !node.isLeaf || Boolean(node.startedAt) || (shown.kind === "agent" && !agentName)}
-          title={!agentName ? agentReason : `에이전트 ${agentName}`}
-          onClick={() => onToggle(node.nodeId)}
-        >
-          {assigneeLabel(shown.kind, shown.name)}
-        </button>
+        {disabled ? (
+          <span className="pf-todo-badge" data-testid="pf-todo-assignee">
+            {assigneeLabel(shown.kind, shown.name)}
+          </span>
+        ) : (
+          <select
+            className="pf-todo-badge"
+            data-testid="pf-todo-assignee-select"
+            aria-label="담당"
+            value={`${shown.kind}:${shown.name ?? ""}`}
+            disabled={!node.isLeaf || Boolean(node.startedAt)}
+            title={!agentName && shown.kind !== "agent" ? undefined : `에이전트 ${agentName ?? ""}`}
+            onChange={(e) => {
+              const [kind, name] = e.target.value.split(":");
+              onSelect(node.nodeId, name ? { kind, name } : { kind });
+            }}
+          >
+            <option value="tool:">스크립트</option>
+            <option value="human:">나</option>
+            {agentName && <option value={`agent:${agentName}`}>{`AI(${agentName})`}</option>}
+          </select>
+        )}
         <span className="pf-todo-elapsed">{elapsed(node)}</span>
         <span className="pf-todo-line">
           {node.detail ?? (node.stalled ? "기록 끊김" : "")}
@@ -76,6 +108,13 @@ function NodeRow({
               {outputOpen ? "접기" : "더 보기"}
             </button>
           )}
+        </div>
+      )}
+      {waitingApproval && onApprove && (
+        <div className="pf-todo-approve">
+          <button type="button" data-testid="pf-todo-approve" onClick={() => onApprove(node)}>
+            승인하고 계속
+          </button>
         </div>
       )}
       {waitingHuman && (
@@ -103,8 +142,8 @@ function NodeRow({
           disabled={disabled}
           override={override}
           agentName={agentName}
-          agentReason={agentReason}
-          onToggle={onToggle}
+          onSelect={onSelect}
+          onApprove={onApprove}
           onFeedback={onFeedback}
         />
       ))}
@@ -123,6 +162,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [runId, setRunIdState] = useState<string | null>(null);
   const runIdRef = useRef<string | null>(null);
   const [view, setView] = useState<TodoView | null>(null);
+  const [preview, setPreview] = useState<{ nodes: TodoNode[] } | null>(null);
   const [history, setHistory] = useState<RunRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [agentNames, setAgentNames] = useState<string[]>([]);
@@ -140,7 +180,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
     void api.procedures().then((r) => {
       setProcedures(r.procedures);
       setSelected((p) => p || r.procedures[0]?.name || "");
-    }).catch((e: unknown) => setError(String(e)));
+    }).catch((e: unknown) => setError(humanError(e)));
   }, [api]);
 
   useEffect(() => {
@@ -157,9 +197,28 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       if (runIdRef.current !== id) return;
       setView(next);
     } catch (e) {
-      if (runIdRef.current === id) setError(String(e));
+      if (runIdRef.current === id) setError(humanError(e));
     }
   };
+
+  useEffect(() => {
+    if (runIdRef.current || !selected) {
+      setPreview(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .procedureNodes(selected)
+      .then((r) => {
+        if (!cancelled) setPreview(r);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(humanError(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, selected]);
 
   useEffect(() => {
     const tick = async () => {
@@ -171,7 +230,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
         setActive(a);
         setHistory(h.runs);
       } catch (e) {
-        setError(String(e));
+        setError(humanError(e));
       }
       const id = runIdRef.current;
       if (id) await refreshNodes(id);
@@ -192,7 +251,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       setOverrides({});
       await refreshNodes(started.runId);
     } catch (e) {
-      setError(String(e));
+      setError(humanError(e));
     } finally {
       setBusy(false);
     }
@@ -207,7 +266,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       setProcedures(list.procedures);
       setSelected((p) => p || made.created[0] || "");
     } catch (e) {
-      setError(String(e));
+      setError(humanError(e));
     } finally {
       setSamplesBusy(false);
     }
@@ -222,21 +281,47 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       await api.cancelRun(id);
       await refreshNodes(id);
     } catch (e) {
-      setError(String(e));
+      setError(humanError(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const toggleAssignee = (nodeId: string) => {
-    setOverrides((cur) => {
-      const now = cur[nodeId]?.kind ?? "tool";
-      if (now === "tool") return { ...cur, [nodeId]: { kind: "human" } };
-      if (now === "human" && agentSelected) {
-        return { ...cur, [nodeId]: { kind: "agent", name: agentSelected } };
-      }
-      return { ...cur, [nodeId]: { kind: "tool" } };
-    });
+  const selectAssignee = (nodeId: string, assignee: TodoAssignee) => {
+    setOverrides((cur) => ({ ...cur, [nodeId]: assignee }));
+  };
+
+  const saveAssignees = async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.getAssignees(selected);
+      const merged = { ...saved, ...overrides };
+      await api.putAssignees(selected, merged);
+      setOverrides({});
+      const next = await api.procedureNodes(selected);
+      setPreview(next);
+    } catch (e) {
+      setError(humanError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approveNode = async (node: TodoNode) => {
+    const id = runIdRef.current;
+    if (!id || !node.approvalHash || node.revision === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.approveRun(id, node.nodeId, node.approvalHash, node.revision);
+      await refreshNodes(id);
+    } catch (e) {
+      setError(humanError(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submitFeedback = async (nodeId: string, verdict: "pass" | "reject", text: string) => {
@@ -247,7 +332,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
       await api.feedback(id, nodeId, verdict, text);
       await refreshNodes(id);
     } catch (e) {
-      setError(String(e));
+      setError(humanError(e));
     }
   };
 
@@ -259,6 +344,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   };
 
   const summary = view?.summary ?? { leaves: 0, done: 0, percent: null };
+  const treeNodes = view?.nodes ?? preview?.nodes ?? [];
   const running = Boolean(runId && active.some((r) => r.runId === runId));
 
   return (
@@ -295,6 +381,9 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
             예제 만들기
           </button>
         )}
+        <button type="button" data-testid="pf-todo-save-assignees" disabled={busy || !selected || Boolean(runId)} onClick={() => void saveAssignees()}>
+          작업에 저장
+        </button>
         <button type="button" data-testid="pf-todo-start" disabled={busy || !selected} onClick={() => void start()}>
           실행
         </button>
@@ -331,8 +420,10 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
             <ul data-testid="pf-todo-work-list">
               {procedures.map((p) => (
                 <li key={p.name}>
-                  {p.name} · leaf {p.leaves} · 사람 {p.assignees.human} · 에이전트 {p.assignees.agent}
-                  {p.needsReapproval > 0 ? " · 재승인 필요" : ""}
+                  <button type="button" data-testid="pf-todo-work-item" onClick={() => setSelected(p.name)}>
+                    {p.name} · 할 일 {p.leaves}개 · 나 {p.assignees.human} · AI {p.assignees.agent}
+                    {p.needsReapproval > 0 ? " · 재승인 필요" : ""}
+                  </button>
                 </li>
               ))}
             </ul>
@@ -342,7 +433,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
               {history.map((r) => (
                 <li key={r.runId}>
                   <button type="button" data-testid="pf-todo-history-run" onClick={() => void openRun(r.runId)}>
-                    {r.runId.slice(0, 8)} · {r.status}
+                    {r.runId.slice(0, 8)} · {RUN_STATUS_LABELS[r.status] ?? "알 수 없음"}
                   </button>
                 </li>
               ))}
@@ -350,17 +441,17 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
           )}
         </div>
         <div className="pf-todo-tree" data-testid="pf-todo-tree">
-          {view?.nodes.map((n) => (
+          {treeNodes.map((n) => (
             <NodeRow
               key={n.nodeId}
               node={n}
               depth={0}
               disabled={Boolean(runId)}
               override={overrides[n.nodeId]}
-          agentName={agentSelected}
-          agentReason={agentReason}
-              onToggle={toggleAssignee}
+              agentName={agentSelected}
+              onSelect={selectAssignee}
               onFeedback={(id, verdict, text) => void submitFeedback(id, verdict, text)}
+              onApprove={(node) => void approveNode(node)}
             />
           ))}
         </div>

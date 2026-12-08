@@ -50,7 +50,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [tab, setTab] = useState<"sessions" | "run" | "todo">("sessions");
+  const [tab, setTab] = useState<"sessions" | "run" | "todo">("todo");
   // M8-ui3: 세션 안에서 "분해 라운드" 3단 화면과 "트리"를 고른다.
   const [view, setView] = useState<"rounds" | "tree" | "guide">("rounds");
   // M7-5-4: 실행 화면 "이 노드 열기" → 세션 탭의 상세로 이동 (n 은 재진입 강제용)
@@ -87,12 +87,7 @@ export function App() {
     };
   }, []);
 
-  const disconnect = () => {
-    setStore(null);
-    setSessions(null);
-    setError(null);
-    setPicked(null);
-  };
+  const reload = () => location.reload();
 
   if (error) {
     return (
@@ -125,8 +120,8 @@ export function App() {
             <span className="store-label">저장소</span>
             <code>{store.storeDir}</code>
           </div>
-          <button className="btn btn-ghost" type="button" onClick={disconnect}>
-            연결 해제
+          <button className="btn btn-ghost" type="button" onClick={reload}>
+            다시 불러오기
           </button>
         </div>
       </header>

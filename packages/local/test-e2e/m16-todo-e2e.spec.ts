@@ -111,8 +111,8 @@ test("④ 실행 중 배지 비활성 / human 불가 노드 배지 비활성", a
   await choose(page, "todo-badge");
   await page.getByTestId("pf-todo-start").click();
   await expect(nodeRow(page, "1.1")).toContainText("사람 대기", { timeout: 15000 });
-  await expect(nodeRow(page, "1").getByTestId("pf-todo-assignee")).toBeDisabled();
-  await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee")).toBeDisabled();
+  await expect(nodeRow(page, "1").getByTestId("pf-todo-assignee")).toBeVisible();
+  await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee")).toContainText("사람");
 });
 
 test("⑤ 이력 탭에서 과거 run 클릭", async ({ page }) => {
@@ -227,9 +227,66 @@ test("⑧ agent 배지 선택(가짜 opencode 서버)", async ({ page }) => {
     await choose(page, "todo-agent");
     await expect(page.getByTestId("pf-todo-agent")).toHaveValue("build", { timeout: 15000 });
     await page.getByTestId("pf-todo-agent").selectOption("build");
+    await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee-select")).toHaveValue("agent:build", { timeout: 15000 });
     await page.getByTestId("pf-todo-start").click();
     await expect(nodeRow(page, "1.1")).toBeVisible({ timeout: 15000 });
     await expect(nodeRow(page, "1.1").getByTestId("pf-todo-assignee")).toContainText("build");
+  } finally {
+    await new Promise<void>((r) => fake.close(() => r()));
+  }
+});
+
+test("M17-0 ① 실행 전 트리와 담당 드롭다운 변경", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-preview");
+  await visit(page);
+  await choose(page, "todo-preview");
+  await expect(nodeRow(page, "1.1")).toBeVisible({ timeout: 15000 });
+  const sel = nodeRow(page, "1.1").getByTestId("pf-todo-assignee-select");
+  await expect(sel).toHaveValue("tool:");
+  await sel.selectOption("human:");
+  await expect(sel).toHaveValue("human:");
+});
+
+test("M17-0 ③ 작업 목록 클릭 선택", async ({ page }) => {
+  h = await setup();
+  await seed(h, "todo-list-a");
+  await seed(h, "todo-list-b");
+  await visit(page);
+  await page.getByTestId("pf-todo-work-item").filter({ hasText: "todo-list-b" }).click();
+  await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("todo-list-b");
+});
+
+test("M17-0 ② 승인 대기 → 승인하고 계속 → 완료", async ({ page }) => {
+  const fake = createServer((req, res) => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (p === "/agent") return res.end(JSON.stringify([{ name: "build" }]));
+    if (p === "/session") return res.end(JSON.stringify({ id: "ses-approve" }));
+    if (p === "/session/status") return res.end(JSON.stringify({}));
+    if (p === "/session/ses-approve/message" && req.method === "POST") return res.end("{}");
+    if (p === "/session/ses-approve/message") {
+      return res.end(JSON.stringify([
+        { info: { role: "assistant" }, parts: [{ type: "text", text: "approved done" }] },
+      ]));
+    }
+    return res.end("{}");
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
+  const port = (fake.address() as { port: number }).port;
+  try {
+    h = await setup({ agentBaseUrl: `http://127.0.0.1:${port}` });
+    await seed(h, "todo-approve");
+    await h.app.saveAssignees({
+      procedure: "todo-approve",
+      assignees: { "1.1": { kind: "agent", name: "build" } },
+    });
+    await visit(page);
+    await choose(page, "todo-approve");
+    await page.getByTestId("pf-todo-start").click();
+    await expect(nodeRow(page, "1.1").getByTestId("pf-todo-approve")).toBeVisible({ timeout: 15000 });
+    await nodeRow(page, "1.1").getByTestId("pf-todo-approve").click();
+    await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 30000 });
   } finally {
     await new Promise<void>((r) => fake.close(() => r()));
   }

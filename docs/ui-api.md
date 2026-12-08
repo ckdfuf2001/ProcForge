@@ -23,7 +23,7 @@
 
 - `GET /api/runs/:runId/nodes`
   - 응답 `{ runId, nodes: RunNodeView[], summary: { leaves, done, percent } }`
-  - `RunNodeView`: `nodeId, status, assignee{kind,name?}, goal, parentId?, kind("map"|"until"|"group"|"leaf"), isLeaf, orphan, startedAt?, endedAt?, durationMs?, detail?, stalled, reason?, iteration?, iterations?`
+  - `RunNodeView`: `nodeId, status, assignee{kind,name?}, goal, parentId?, kind("map"|"until"|"group"|"leaf"), isLeaf, orphan, startedAt?, endedAt?, durationMs?, detail?, output?{text,sessionId}, approvalHash?, revision?, stalled, reason?, iteration?, iterations?`
   - 절차서의 모든 노드를 포함하며 시작 전은 `status:"ready"`. 기록만 있고 현재 절차서에 없는 노드는 `orphan:true`, `goal:"(현재 절차서에 없음)"`.
   - `summary.percent`는 leaf 기준 정수 0~100, leaf가 없으면 `null`.
   - 오류: 없는 run → `not_found`
@@ -36,11 +36,12 @@
 
 - `GET /api/procedures`
   - 응답 `{ procedures: [{ name, params[], leaves, lastRun:{runId,status,startedAt}|null, needsReapproval:number, assignees:{human,agent} }] }`
+- `GET /api/procedures/:name/nodes` → 실행 전 미리보기 `{ nodes: RunNodeView[], summary }` (상태 `ready`, 저장된 담당 포함)
 - `GET /api/procedures/:name/assignees` → 저장값 `{ nodeId: { kind, name? } }` 그대로, 없으면 `{}`
 - `PUT /api/procedures/:name/assignees`
   - 요청 본문은 반드시 `{ assignees: { nodeId: { kind, name? } } }` 한 모양
   - 응답 `{ saved:true, assignees }`, 저장 후 다시 읽어 일치 확인
-  - 오류: 다른 본문 모양/없는 노드/agent name 누락/human 제한 위반 → `bad_request`, agent 담당 → `bad_request`
+  - 오류: 다른 본문 모양/없는 노드/agent name 누락/human·agent 제한 위반 → `bad_request`
 - `GET /api/procedures/progress` → M11 진행률 집계(기존 유지)
 
 ## 임베드 방법 (M16-5)
