@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+﻿import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -59,7 +59,7 @@ beforeEach(async () => {
       }
       return json({});
     }
-    if (p === "/session/ses-plan-1/message") {
+    if (p === "/session/ses-plan-1/message" || p === "/api/session/ses-plan-1/message") {
       if (mode === "fail") {
         return json([{ info: { role: "assistant" }, parts: [{ type: "text", text: "실패 응답" }] }]);
       }
@@ -158,7 +158,7 @@ describe("M17-2 plan", () => {
       const end = (v: unknown) => res.end(JSON.stringify(v));
       if (p === "/session") return end({ id: "ses-plan-1" });
       if (p === "/session/ses-plan-1/message" && req.method === "POST") return end({});
-      if (p === "/session/ses-plan-1/message") {
+      if (p === "/session/ses-plan-1/message" || p === "/api/session/ses-plan-1/message") {
         count += 1;
         const text = count === 1 ? "문장만 있습니다" : JSON.stringify(TREE);
         return end([{ info: { role: "assistant" }, parts: [{ type: "text", text }] }]);

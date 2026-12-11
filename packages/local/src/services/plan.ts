@@ -225,19 +225,19 @@ async function callOpencodeText(
     if (type === undefined || type === "idle") break;
     await new Promise<void>((r) => setTimeout(r, PLAN_POLL_MS));
   }
-  // 메시지가 아직 완성되지 않으면 400이 올 수 있으므로 잠시 재시도한다.
-  let result = await fetchImpl(`${base}/session/${encodeURIComponent(sessionId)}/message`, { signal });
+  // 구 경로(/session/:id/message)는 세션에 따라 400을 주므로 API 경로를 쓴다.
+  let result = await fetchImpl(`${base}/api/session/${encodeURIComponent(sessionId)}/message`, { signal });
   for (let i = 0; i < 60 && !result.ok && result.status >= 400 && result.status < 500 && result.status !== 401; i++) {
     await new Promise<void>((r) => setTimeout(r, PLAN_POLL_MS));
     if (signal.aborted) throw new Error("취소됨");
-    result = await fetchImpl(`${base}/session/${encodeURIComponent(sessionId)}/message`, { signal });
+    result = await fetchImpl(`${base}/api/session/${encodeURIComponent(sessionId)}/message`, { signal });
   }
   if (result.status === 401) throw pfError("bad_request", "agent 실패: 인증 필요(401)");
   if (!result.ok) throw new Error(`결과 조회에 실패했습니다 (${result.status})`);
-  const rows = (await result.json()) as {
-    info?: { role?: unknown };
-    parts?: { type?: unknown; text?: unknown; tool?: unknown; state?: unknown }[];
-  }[];
+  const rawRows = (await result.json()) as
+    | { info?: { role?: unknown }; parts?: { type?: unknown; text?: unknown; tool?: unknown; state?: unknown }[] }[]
+    | { data?: { info?: { role?: unknown }; parts?: { type?: unknown; text?: unknown; tool?: unknown; state?: unknown }[] }[] };
+  const rows = Array.isArray(rawRows) ? rawRows : (rawRows.data ?? []);
   const assistants = Array.isArray(rows) ? rows.filter((r) => r.info?.role === "assistant") : [];
   const last = assistants.at(-1);
   const texts: string[] = [];

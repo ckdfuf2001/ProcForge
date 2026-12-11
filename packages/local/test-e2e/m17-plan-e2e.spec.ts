@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+﻿import { createServer } from "node:http";
 import { test, expect, type Page } from "@playwright/test";
 import { setup, type Harness } from "./harness.js";
 import { cleanRegisteredTmp } from "@proof/shared/tmp.js";
@@ -24,7 +24,7 @@ test("새 할 일 → 미리보기 → 저장 → 실행 100%", async ({ page })
     if (p === "/session") return res.end(JSON.stringify({ id: "ses-plan" }));
     if (p === "/session/status") return res.end(JSON.stringify({}));
     if (p === "/session/ses-plan/message" && req.method === "POST") return res.end("{}");
-    if (p === "/session/ses-plan/message") {
+    if (p === "/session/ses-plan/message" || p === "/api/session/ses-plan/message") {
       return res.end(
         JSON.stringify([
           {
