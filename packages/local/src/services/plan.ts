@@ -26,6 +26,8 @@ export type PlanRecord = {
   tree?: PlanTree;
   error?: string;
   lastText?: string;
+  lastPartTypes?: string[];
+  sessionStatus?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -180,6 +182,8 @@ async function callOpencodeText(
   fetchImpl: typeof fetch,
   signal: AbortSignal,
   onSession: (sessionId: string) => void,
+  useFormat: boolean,
+  diag: { partTypes: string[] },
 ): Promise<{ text: string; sessionId: string }> {
   const base = llm.baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -204,8 +208,7 @@ async function callOpencodeText(
       ...(model ? { model } : {}),
       agent: "plan",
       system: "너는 계획만 만드는 도우미다. 도구를 쓰지 않고 JSON만 출력한다.",
-      tools: { "*": false },
-      format: { type: "json_schema", schema: PLAN_JSON_SCHEMA, retryCount: 1 },
+      ...(useFormat ? { format: { type: "json_schema", schema: PLAN_JSON_SCHEMA, retryCount: 1 } } : {}),
     }),
     signal,
   });
@@ -223,12 +226,22 @@ async function callOpencodeText(
   const result = await fetchImpl(`${base}/session/${encodeURIComponent(sessionId)}/message`, { signal });
   if (result.status === 401) throw pfError("bad_request", "agent 실패: 인증 필요(401)");
   if (!result.ok) throw new Error(`결과 조회에 실패했습니다 (${result.status})`);
-  const rows = (await result.json()) as { info?: { role?: unknown }; parts?: { type?: unknown; text?: unknown }[] }[];
+  const rows = (await result.json()) as {
+    info?: { role?: unknown };
+    parts?: { type?: unknown; text?: unknown; tool?: unknown; state?: unknown }[];
+  }[];
   const assistants = Array.isArray(rows) ? rows.filter((r) => r.info?.role === "assistant") : [];
   const last = assistants.at(-1);
-  const texts = (last?.parts ?? [])
-    .filter((p) => p.type === "text" && typeof p.text === "string")
-    .map((p) => p.text as string);
+  const texts: string[] = [];
+  for (const p of last?.parts ?? []) {
+    if (typeof p.type === "string") diag.partTypes.push(p.type);
+    if (p.type === "text" && typeof p.text === "string") texts.push(p.text);
+    if (p.type === "tool" && p.tool === "StructuredOutput") {
+      const state = p.state as { input?: unknown; output?: unknown } | undefined;
+      const v = state?.output ?? state?.input;
+      if (v !== undefined) texts.push(typeof v === "string" ? v : JSON.stringify(v));
+    }
+  }
   return { text: texts.join("\n"), sessionId };
 }
 
@@ -277,18 +290,27 @@ export async function generatePlanTree(
     writePlan(procforgeDir, next);
     Object.assign(rec, next);
   };
+  const diag: { partTypes: string[] } = { partTypes: [] };
   try {
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       const prompt = buildPrompt(rec.request, attempt, lastError);
       let text = "";
       if (llm.provider === "opencode") {
-        const r = await callOpencodeText(llm, prompt, fetchImpl, signal, (sid) => {
-          rec.sessionId = sid;
-          touch({ sessionId: sid, lastText: "" });
-        });
+        const r = await callOpencodeText(
+          llm,
+          prompt,
+          fetchImpl,
+          signal,
+          (sid) => {
+            rec.sessionId = sid;
+            touch({ sessionId: sid, lastText: "" });
+          },
+          attempt === 0,
+          diag,
+        );
         text = r.text;
-        touch({ lastText: text.slice(0, 500) });
+        touch({ lastText: text.slice(0, 500), lastPartTypes: diag.partTypes });
       } else {
         const r = await callOpenAiText(llm, prompt, fetchImpl, signal);
         text = r.text;
@@ -311,7 +333,21 @@ export async function generatePlanTree(
       return;
     }
     if (signal.aborted || msg === "취소됨") {
-      touch({ status: "failed", error: `응답 시간 초과(${Math.round(timeoutMs / 1000)}초)` });
+      let sessionStatus = "";
+      try {
+        const st = await fetchImpl(`${llm.baseUrl.replace(/\/+$/, "")}/session/status`, {
+          signal: AbortSignal.timeout(3000),
+        });
+        sessionStatus = st.ok ? JSON.stringify(await st.json()) : `HTTP ${st.status}`;
+      } catch (se) {
+        sessionStatus = `조회 실패: ${se instanceof Error ? se.message : String(se)}`;
+      }
+      touch({
+        status: "failed",
+        error: `응답 시간 초과(${Math.round(timeoutMs / 1000)}초)`,
+        lastPartTypes: diag.partTypes,
+        sessionStatus,
+      });
       return;
     }
     if (msg.includes("401") || msg.includes("인증 필요")) {

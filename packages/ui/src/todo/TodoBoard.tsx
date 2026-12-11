@@ -253,6 +253,22 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
   const [planTree, setPlanTree] = useState<PlanTree | null>(null);
   const [planName, setPlanName] = useState("");
   const [planError, setPlanError] = useState<string | null>(null);
+  const [planElapsed, setPlanElapsed] = useState(0);
+
+  useEffect(() => {
+    if (planStatus !== "running") {
+      setPlanElapsed(0);
+      return;
+    }
+    const t = window.setInterval(() => setPlanElapsed((v) => v + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [planStatus]);
+
+  const planErrorText = planError
+    ? planError.includes("응답 시간 초과")
+      ? "모델이 응답하지 않음(180초)"
+      : planError
+    : null;
 
   const setRunId = (id: string | null) => {
     runIdRef.current = id;
@@ -523,13 +539,13 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
         </button>
         {planStatus === "running" && (
           <>
-            <span data-testid="pf-plan-status">만드는 중…</span>
+            <span data-testid="pf-plan-status">만드는 중… {planElapsed}초</span>
             <button type="button" data-testid="pf-plan-cancel" onClick={() => void cancelPlanNow()}>
               취소
             </button>
           </>
         )}
-        {planError && <span data-testid="pf-plan-error" role="alert">{planError}</span>}
+        {planErrorText && <span data-testid="pf-plan-error" role="alert">{planErrorText}</span>}
         {planTree && (
           <div data-testid="pf-plan-preview">
             <PlanNodeEditor

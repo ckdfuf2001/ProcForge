@@ -16,8 +16,10 @@ let server: Server | null = null;
 let base = "";
 let modelSeen = "";
 let aborts = 0;
-let mode: "ok" | "badjson" | "fail" | "fenced" | "surround" = "ok";
+let mode: "ok" | "badjson" | "fail" | "fenced" | "surround" | "formatempty" = "ok";
 let busy = false;
+let msgGets = 0;
+let postBodies: string[] = [];
 
 const TREE = {
   goal: "날짜 쓰기",
@@ -35,6 +37,8 @@ beforeEach(async () => {
   busy = false;
   aborts = 0;
   modelSeen = "";
+  msgGets = 0;
+  postBodies = [];
   server = createServer(async (req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     const chunks: Buffer[] = [];
@@ -46,6 +50,7 @@ beforeEach(async () => {
     };
     if (p === "/session") return json({ id: "ses-plan-1" });
     if (p === "/session/ses-plan-1/message" && req.method === "POST") {
+      postBodies.push(text);
       try {
         const b = JSON.parse(text) as { model?: { providerID?: string; modelID?: string } };
         if (b.model) modelSeen = `${b.model.providerID}/${b.model.modelID}`;
@@ -73,6 +78,12 @@ beforeEach(async () => {
             ],
           },
         ]);
+      }
+      if (mode === "formatempty") {
+        msgGets += 1;
+        return msgGets === 1
+          ? json([{ info: { role: "assistant" }, parts: [] }])
+          : json([{ info: { role: "assistant" }, parts: [{ type: "text", text: JSON.stringify(TREE) }] }]);
       }
       if (mode === "surround") {
         return json([
@@ -207,7 +218,18 @@ describe("M17-2 plan", () => {
     expect((await app.getPlan({ planId })).tree?.goal).toBe("날짜 쓰기");
   }, 30000);
 
-  it("타임아웃이면 failed + 응답 시간 초과", async () => {
+  it("format 응답이 비면 무 format으로 1회 재요청해 성공", async () => {
+    mode = "formatempty";
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect(postBodies).toHaveLength(2);
+    expect(postBodies[0]).toContain('"format"');
+    expect(postBodies[1]).not.toContain('"format"');
+  }, 30000);
+
+  it("타임아웃이면 failed + 응답 시간 초과 + 진단 필드", async () => {
     busy = true;
     const app = mkApp();
     await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
@@ -227,6 +249,9 @@ describe("M17-2 plan", () => {
     };
     expect(raw.status).toBe("failed");
     expect(raw.error).toContain("응답 시간 초과");
+    const diag = raw as { lastPartTypes?: unknown; sessionStatus?: unknown };
+    expect(Array.isArray(diag.lastPartTypes)).toBe(true);
+    expect(typeof diag.sessionStatus).toBe("string");
     busy = false;
   }, 30000);
 
