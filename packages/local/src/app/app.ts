@@ -4163,9 +4163,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
   async cancelPlan(input: { planId: string }): Promise<PlanRecord> {
     const rec = readPlan(this.procforgeDir, String(input.planId ?? ""));
     if (!rec) throw pfError("not_found", "계획을 찾을 수 없습니다");
+    const marked: PlanRecord = { ...rec, cancelRequested: true, updatedAt: new Date().toISOString() };
+    writePlan(this.procforgeDir, marked);
     this.planControllers.get(rec.planId)?.abort();
-    await abortPlan(this.procforgeDir, rec, this.agentDeps.fetchImpl ?? fetch);
-    const next: PlanRecord = { ...rec, status: "cancelled", updatedAt: new Date().toISOString() };
+    await abortPlan(this.procforgeDir, marked, this.agentDeps.fetchImpl ?? fetch);
+    const next: PlanRecord = { ...marked, status: "cancelled", updatedAt: new Date().toISOString() };
     writePlan(this.procforgeDir, next);
     return next;
   }
@@ -4176,6 +4178,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     tree: PlanTree;
     name: string;
     assignees?: Record<string, { kind: string; name?: string }>;
+    defaultAgent?: string;
   }): Promise<{ name: string; sessionId: string }> {
     const rec = readPlan(this.procforgeDir, String(input.planId ?? ""));
     if (!rec) throw pfError("not_found", "계획을 찾을 수 없습니다");
@@ -4187,12 +4190,17 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const started = await this.core.pfStart({ request: tree.goal, toolCatalog: catalog, params: {} });
     const sid = started.session.id;
     let counter = 0;
-    const assignees: Record<string, { kind: string; name?: string }> = { ...(input.assignees ?? {}) };
+    const derived: Record<string, { kind: string; name?: string }> = {};
+    const defaultAgent = input.defaultAgent && input.defaultAgent.length > 0 ? input.defaultAgent : "build";
     const collectAssignees = (nodeId: string, t: PlanTree): void => {
-      if (t.assignee) assignees[nodeId] = t.assignee;
+      const isLeaf = !t.children || t.children.length === 0;
+      if (t.assignee) derived[nodeId] = t.assignee;
+      else if (t.tool) derived[nodeId] = { kind: "tool" };
+      else if (isLeaf) derived[nodeId] = { kind: "agent", name: defaultAgent };
       (t.children ?? []).forEach((c, i) => collectAssignees(`${nodeId}.${i + 1}`, c));
     };
     collectAssignees("1", tree);
+    const assignees: Record<string, { kind: string; name?: string }> = { ...derived, ...(input.assignees ?? {}) };
     const build = async (nodeId: string, t: PlanTree, rev: number): Promise<number> => {
       if (!t.children || t.children.length === 0) {
         counter += 1;

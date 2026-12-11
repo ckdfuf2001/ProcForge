@@ -149,10 +149,10 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
       }>(`/plan/${enc(planId)}`),
     cancelPlan: (planId: string) =>
       request<{ status: string }>(`/plan/${enc(planId)}/cancel`, { method: "POST", body: "{}" }),
-    savePlan: (planId: string, tree: PlanTree, name: string) =>
+    savePlan: (planId: string, tree: PlanTree, name: string, defaultAgent?: string) =>
       request<{ name: string; sessionId: string }>(`/plan/${enc(planId)}/save`, {
         method: "POST",
-        body: JSON.stringify({ tree, name }),
+        body: JSON.stringify({ tree, name, ...(defaultAgent ? { defaultAgent } : {}) }),
       }),
     getAssignees: (procedure: string) =>
       request<Record<string, TodoAssignee>>(`/procedures/${enc(procedure)}/assignees`),

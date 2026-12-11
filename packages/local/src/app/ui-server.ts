@@ -527,6 +527,7 @@ export async function createUiServer(opts: {
               tree: (body as { tree: never }).tree,
               name: String((body as { name?: unknown }).name ?? ""),
               assignees: (body as { assignees?: Record<string, { kind: string; name?: string }> }).assignees,
+              defaultAgent: (body as { defaultAgent?: string }).defaultAgent,
             }),
           );
           return;

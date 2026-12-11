@@ -470,7 +470,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
     setBusy(true);
     setError(null);
     try {
-      const saved = await api.savePlan(planId, planTree, planName.trim() || "새 할 일");
+      const saved = await api.savePlan(planId, planTree, planName.trim() || "새 할 일", agentSelected || undefined);
       const list = await api.procedures();
       setProcedures(list.procedures);
       setSelected(saved.name);

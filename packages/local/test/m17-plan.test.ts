@@ -16,12 +16,15 @@ let server: Server | null = null;
 let base = "";
 let modelSeen = "";
 let aborts = 0;
-let mode: "ok" | "badjson" | "fail" = "ok";
+let mode: "ok" | "badjson" | "fail" | "fenced" | "surround" = "ok";
 let busy = false;
 
 const TREE = {
   goal: "날짜 쓰기",
-  children: [{ goal: "파일 쓰기" }, { goal: "확인" }],
+  children: [
+    { goal: "파일 쓰기", assignee: { kind: "tool" } },
+    { goal: "확인", assignee: { kind: "tool" } },
+  ],
 };
 
 beforeEach(async () => {
@@ -57,6 +60,27 @@ beforeEach(async () => {
       }
       if (mode === "badjson") {
         return json([{ info: { role: "assistant" }, parts: [{ type: "text", text: "그냥 문장입니다" }] }]);
+      }
+      if (mode === "fenced") {
+        return json([
+          {
+            info: { role: "assistant" },
+            parts: [{ type: "text", text: "```json\n" + JSON.stringify(TREE, null, 2) + "\n```" }],
+          },
+        ]);
+      }
+      if (mode === "surround") {
+        return json([
+          {
+            info: { role: "assistant" },
+            parts: [
+              {
+                type: "text",
+                text: `설명을 먼저 씁니다.\n${JSON.stringify(TREE)}\n그리고 뒤 설명 {중괄호} 포함.`,
+              },
+            ],
+          },
+        ]);
       }
       return json([
         { info: { role: "assistant" }, parts: [{ type: "text", text: JSON.stringify(TREE) }] },
@@ -157,6 +181,47 @@ describe("M17-2 plan", () => {
     await app.cancelPlan({ planId });
     expect(aborts).toBe(1);
     expect((await app.getPlan({ planId })).status).toBe("cancelled");
+    busy = false;
+  }, 30000);
+
+  it("펜스 포함 응답을 파싱한다", async () => {
+    mode = "fenced";
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect((await app.getPlan({ planId })).tree?.goal).toBe("날짜 쓰기");
+  }, 30000);
+
+  it("앞뒤 설명문이 있어도 JSON만 추출한다", async () => {
+    mode = "surround";
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect((await app.getPlan({ planId })).tree?.goal).toBe("날짜 쓰기");
+  }, 30000);
+
+  it("타임아웃이면 failed + 응답 시간 초과", async () => {
+    busy = true;
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { generatePlanTree } = await import("../src/services/plan.js");
+    const planId = "timeout-plan";
+    const rec = {
+      planId,
+      status: "running" as const,
+      request: "hello.txt에 날짜 쓰기",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await generatePlanTree(pfdir, rec, { fetchImpl: fetch, timeoutMs: 50 });
+    const raw = JSON.parse(readFileSync(join(pfdir, "plans", `${planId}.json`), "utf8")) as {
+      status: string;
+      error?: string;
+    };
+    expect(raw.status).toBe("failed");
+    expect(raw.error).toContain("응답 시간 초과");
     busy = false;
   }, 30000);
 

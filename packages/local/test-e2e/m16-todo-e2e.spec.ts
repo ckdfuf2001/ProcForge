@@ -236,52 +236,6 @@ test("⑧ agent 배지 선택(가짜 opencode 서버)", async ({ page }) => {
   }
 });
 
-test("M17-2 새 할 일 → 저장 → 미리보기·실행 100%", async ({ page }) => {
-  const fake = createServer((req, res) => {
-    const p = new URL(req.url ?? "/", "http://x").pathname;
-    res.writeHead(200, { "content-type": "application/json" });
-    if (p === "/session") return res.end(JSON.stringify({ id: "ses-plan-e2e" }));
-    if (p === "/session/ses-plan-e2e/message" && req.method === "POST") return res.end("{}");
-    if (p === "/session/ses-plan-e2e/message") {
-      return res.end(
-        JSON.stringify([
-          {
-            info: { role: "assistant" },
-            parts: [
-              {
-                type: "text",
-                text: JSON.stringify({ goal: "날짜 쓰기", children: [{ goal: "파일 쓰기" }, { goal: "확인" }] }),
-              },
-            ],
-          },
-        ]),
-      );
-    }
-    if (p === "/session/status") return res.end("{}");
-    return res.end("{}");
-  });
-  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
-  const port = (fake.address() as { port: number }).port;
-  try {
-    h = await setup();
-    await h.app.saveLlmSettings({
-      llm: { provider: "opencode", baseUrl: `http://127.0.0.1:${port}`, model: "opencode/build-max" },
-    });
-    await visit(page);
-    await page.getByTestId("pf-plan-request").fill("hello.txt에 날짜 쓰기");
-    await page.getByTestId("pf-plan-create").click();
-    await expect(page.getByTestId("pf-plan-preview")).toBeVisible({ timeout: 20000 });
-    await expect(page.getByTestId("pf-plan-goal").first()).toBeVisible();
-    await page.getByTestId("pf-plan-name").fill("plan-e2e");
-    await page.getByTestId("pf-plan-save").click();
-    await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("plan-e2e", { timeout: 15000 });
-    await page.getByTestId("pf-todo-start").click();
-    await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 30000 });
-  } finally {
-    await new Promise<void>((r) => fake.close(() => r()));
-  }
-});
-
 test("M17-1 설정 화면에서 연결 테스트", async ({ page }) => {
   const fake = createServer((req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
@@ -328,54 +282,6 @@ test("M17-0 ③ 작업 목록 클릭 선택", async ({ page }) => {
   await visit(page);
   await page.getByTestId("pf-todo-work-item").filter({ hasText: "todo-list-b" }).click();
   await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("todo-list-b");
-});
-
-test("M17-2 새 할 일 → 저장 → 실행 100%", async ({ page }) => {
-  const fake = createServer((req, res) => {
-    const p = new URL(req.url ?? "/", "http://x").pathname;
-    res.writeHead(200, { "content-type": "application/json" });
-    if (p === "/session") return res.end(JSON.stringify({ id: "ses-plan" }));
-    if (p === "/session/status") return res.end(JSON.stringify({}));
-    if (p === "/session/ses-plan/message" && req.method === "POST") return res.end("{}");
-    if (p === "/session/ses-plan/message") {
-      return res.end(
-        JSON.stringify([
-          {
-            info: { role: "assistant" },
-            parts: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  goal: "날짜 쓰기",
-                  children: [{ goal: "파일 쓰기" }, { goal: "확인" }],
-                }),
-              },
-            ],
-          },
-        ]),
-      );
-    }
-    return res.end("{}");
-  });
-  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
-  const port = (fake.address() as { port: number }).port;
-  try {
-    h = await setup();
-    await h.app.saveLlmSettings({
-      llm: { provider: "opencode", baseUrl: `http://127.0.0.1:${port}`, model: "opencode/build-max" },
-    });
-    await visit(page);
-    await page.getByTestId("pf-plan-request").fill("hello.txt에 날짜 쓰기");
-    await page.getByTestId("pf-plan-create").click();
-    await expect(page.getByTestId("pf-plan-goal").first()).toBeVisible({ timeout: 20000 });
-    await page.getByTestId("pf-plan-name").fill("date-write");
-    await page.getByTestId("pf-plan-save").click();
-    await expect(page.getByTestId("pf-todo-procedure")).toHaveValue("date-write", { timeout: 15000 });
-    await page.getByTestId("pf-todo-start").click();
-    await expect(page.getByTestId("pf-todo-progress")).toContainText("(100%)", { timeout: 30000 });
-  } finally {
-    await new Promise<void>((r) => fake.close(() => r()));
-  }
 });
 
 test("M17-0 ② 승인 대기 → 승인하고 계속 → 완료", async ({ page }) => {

@@ -7,6 +7,8 @@ import { loadLlmSettings, parseModel, type LlmSettings } from "./llm-settings.js
 
 export type PlanTree = {
   goal: string;
+  assumptions?: string[];
+  tool?: { server: string; name: string };
   assignee?: { kind: string; name?: string };
   children?: PlanTree[];
 };
@@ -19,6 +21,8 @@ export type PlanRecord = {
   request: string;
   sessionId?: string;
   procforgeSessionId?: string;
+  /** 사용자 취소 표시(타임아웃과 구분). */
+  cancelRequested?: boolean;
   tree?: PlanTree;
   error?: string;
   lastText?: string;
@@ -26,7 +30,7 @@ export type PlanRecord = {
   updatedAt: string;
 };
 
-export const PLAN_TIMEOUT_MS = 120000;
+export const PLAN_TIMEOUT_MS = 180000;
 export const PLAN_POLL_MS = 1000;
 
 export function plansDir(procforgeDir: string): string {
@@ -87,28 +91,88 @@ export function validateTree(v: unknown, depth = 0): PlanTree {
   return node;
 }
 
+/** ```json 펜스를 벗기고 첫 `{`부터 짝이 맞는 `}`까지 잘라낸다. */
 export function extractJson(text: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
   const body = fenced ? fenced[1]! : text;
   const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start === -1 || end <= start) throw new Error("JSON을 찾지 못했습니다");
-  return JSON.parse(body.slice(start, end + 1)) as unknown;
+  if (start === -1) throw new Error("JSON을 찾지 못했습니다");
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < body.length; i++) {
+    const ch = body[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return JSON.parse(body.slice(start, i + 1)) as unknown;
+    }
+  }
+  throw new Error("JSON 괄호가 닫히지 않았습니다");
 }
 
-function buildPrompt(request: string, retry: boolean): string {
+export const PLAN_EXAMPLE = {
+  goal: "전체 목표",
+  assumptions: ["입력 파일이 이미 있다고 가정"],
+  children: [
+    { goal: "첫 단계", assignee: { kind: "tool" } },
+    { goal: "사람 확인", assignee: { kind: "human" } },
+  ],
+};
+
+function buildPrompt(request: string, retry: number, lastError = ""): string {
   return [
     PROMPT_TEXT,
     "",
-    "JSON 트리로만 답하라. 설명 문장은 넣지 마라.",
-    '형식: {"goal":"전체 목표","children":[{"goal":"단계1"},{"goal":"단계2"}]}',
-    "각 단계는 goal만 쓰고, 필요하면 assignee {kind:\"tool\"|\"human\"|\"agent\", name?}를 붙여라.",
-    retry ? "이전 응답이 JSON이 아니었습니다. JSON만 다시 출력하라." : "",
+    "질문하지 말고, 주어진 정보로 계획을 끝까지 만든다. 불확실하면 assumptions에 1줄씩 적는다.",
+    "JSON 트리로만 답한다. 설명 문장은 넣지 않는다.",
+    `예시 JSON: ${JSON.stringify(PLAN_EXAMPLE)}`,
+    '형식: {"goal":"전체 목표","assumptions":["..."],"children":[{"goal":"단계1","assignee":{"kind":"tool"|"human"|"agent","name":"..."}}]}',
+    retry > 0 ? `이전 응답이 JSON으로 파싱되지 않았다(오류: ${lastError}). JSON만 다시 출력하라.` : "",
     `요청: ${request}`,
   ]
     .filter(Boolean)
     .join("\n");
 }
+
+const PLAN_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    goal: { type: "string" },
+    assumptions: { type: "array", items: { type: "string" } },
+    children: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          goal: { type: "string" },
+          assignee: {
+            type: "object",
+            properties: { kind: { type: "string" }, name: { type: "string" } },
+                        required: ["kind"],
+          },
+          children: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { goal: { type: "string" } },
+              required: ["goal"],
+            },
+          },
+        },
+        required: ["goal"],
+      },
+    },
+  },
+  required: ["goal"],
+} as const;
 
 async function callOpencodeText(
   llm: LlmSettings,
@@ -138,6 +202,10 @@ async function callOpencodeText(
     body: JSON.stringify({
       parts: [{ type: "text", text: prompt }],
       ...(model ? { model } : {}),
+      agent: "plan",
+      system: "너는 계획만 만드는 도우미다. 도구를 쓰지 않고 JSON만 출력한다.",
+      tools: { "*": false },
+      format: { type: "json_schema", schema: PLAN_JSON_SCHEMA, retryCount: 1 },
     }),
     signal,
   });
@@ -212,7 +280,7 @@ export async function generatePlanTree(
   try {
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const prompt = buildPrompt(rec.request, attempt > 0);
+      const prompt = buildPrompt(rec.request, attempt, lastError);
       let text = "";
       if (llm.provider === "opencode") {
         const r = await callOpencodeText(llm, prompt, fetchImpl, signal, (sid) => {
@@ -238,8 +306,12 @@ export async function generatePlanTree(
     touch({ status: "failed", error: `계획 생성 실패: JSON 형식 오류 (${lastError})` });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (signal.aborted || msg === "취소됨") {
+    if (rec.cancelRequested) {
       touch({ status: "cancelled", error: "취소됨" });
+      return;
+    }
+    if (signal.aborted || msg === "취소됨") {
+      touch({ status: "failed", error: `응답 시간 초과(${Math.round(timeoutMs / 1000)}초)` });
       return;
     }
     if (msg.includes("401") || msg.includes("인증 필요")) {
