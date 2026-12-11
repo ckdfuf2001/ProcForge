@@ -65,7 +65,12 @@ beforeEach(async () => {
         return json([
           {
             info: { role: "assistant" },
-            parts: [{ type: "text", text: "```json\n" + JSON.stringify(TREE, null, 2) + "\n```" }],
+            parts: [
+              {
+                type: "text",
+                text: "참고 {설명} 입니다.\n```json\n" + JSON.stringify(TREE, null, 2) + "\n```",
+              },
+            ],
           },
         ]);
       }
