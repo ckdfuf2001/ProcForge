@@ -1653,9 +1653,12 @@ async function execNodeInner(
           runtime: spec.runtime ?? "python",
           scriptAbs,
           args,
-          cwd: fsDir,
-          timeoutMs: spec.timeoutMs,
-          projectRoot: opts.projectRoot,
+            cwd: fsDir,
+            timeoutMs: spec.timeoutMs,
+            projectRoot: opts.projectRoot,
+            // M19: 저장소 폴더(proof 등)는 스냅샷 비교에서 제외한다 - runner 자신의 쓰기를
+            // "바깥 변경"으로 오탐하지 않게 (.procforge 하드코딩 대체).
+            ignoreDirs: [opts.procforgeDir],
           // M7-5-a: 실행 중 자식 pid 를 run 기록에 남긴다. 취소는 이 목록의
           // 트리를 죽인다 (없으면 취소해도 프로세스가 산다).
           ...(opts.onScriptChild

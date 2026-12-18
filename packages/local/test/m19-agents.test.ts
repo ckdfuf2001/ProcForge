@@ -378,3 +378,48 @@ describe("M19-agents 병렬 그룹", () => {
     expect(groups).toEqual([["a"], ["b"], ["c"]]);
   });
 });
+
+describe("M19 저장소 폴더는 스냅샷 비교에서 제외", () => {
+  it("proof 저장소의 runner 쓰기를 'run fs 밖 변경'으로 오탐하지 않는다", async () => {
+    const proofDir = join(root, "proof");
+    const procDir = join(proofDir, "procedures", "script-demo");
+    mkdirSync(join(procDir, "scripts"), { recursive: true });
+    writeFileSync(
+      join(procDir, "scripts", "w.py"),
+      "import json\nopen('out.txt','w').write('x')\nprint(json.dumps({'summary':'ok'}))\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(procDir, "procedure.json"),
+      JSON.stringify({
+        format: "procforge-procedure",
+        version: 1,
+        name: "script-demo",
+        sourceSession: "t",
+        createdAt: new Date(0).toISOString(),
+        params: {},
+        toolCatalog: [{ server: "opencode", name: "write", inputSchema: {}, schemaHash: "h" }],
+        nodes: [
+          {
+            id: "1",
+            parentId: null,
+            goal: "스크립트 실행",
+            depth: 0,
+            dependsOn: [],
+            children: [],
+            tool: { server: "opencode", name: "write", schemaHash: "h" },
+            args: { path: { kind: "script", file: "scripts/w.py" } },
+            sideEffect: "local_write",
+            constraints: [],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const { client } = testStack(proofDir);
+    const app = new ProcForgeApp({ core: client, procforgeDir: proofDir, projectRoot: root });
+    const started = await app.runStart({ procedure: "script-demo" });
+    const step = await app.runStep(started.runId);
+    expect(step.kind).toBe("done");
+  }, 60000);
+});

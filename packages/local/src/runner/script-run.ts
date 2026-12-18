@@ -107,7 +107,10 @@ function childEnv(): Record<string, string> {
 export function snapshotProject(
   projectRoot: string,
   limits?: { fileCap?: number; hashTotalBytes?: number; hashFileCap?: number },
+  /** M19: 비교에서 뺄 절대 경로 폴더 (저장소 폴더 - runner 자신의 쓰기). */
+  ignoreDirs?: string[],
 ): Snapshot {
+  const ignoreAbs = new Set((ignoreDirs ?? []).map((d) => resolve(d)));
   const fileCap = limits?.fileCap ?? SNAPSHOT_FILE_CAP;
   const hashTotal = limits?.hashTotalBytes ?? SNAPSHOT_HASH_TOTAL_BYTES;
   const hashFileCap = limits?.hashFileCap ?? SNAPSHOT_HASH_FILE_CAP;
@@ -128,6 +131,8 @@ export function snapshotProject(
     for (const e of entries) {
       if (skipped) return;
       if (rel === "" && SNAPSHOT_SKIP.has(e.name)) continue;
+      // M19: 저장소 폴더(예: <repo>/proof)는 내부 쓰기 영역이다.
+      if (e.isDirectory() && ignoreAbs.has(resolve(dir, e.name))) continue;
       const p = join(dir, e.name);
       const r = rel === "" ? e.name : `${rel}/${e.name}`;
       if (e.isDirectory()) {
@@ -196,6 +201,8 @@ export function runScript(input: {
   timeoutMs?: number;
   /** run fs 밖 변경 감지 기준. 없으면 스냅샷 생략. */
   projectRoot?: string;
+  /** M19: 스냅샷 비교에서 뺄 절대 경로 폴더 (저장소 폴더). */
+  ignoreDirs?: string[];
   /**
    * M7-5-a: 자식 pid 통보 (registerChild/unregisterChild로 연결).
    * 실행이 비동기라 취소가 중간에 끼어들 수 있고, 그 신호가 이 콜백으로 나간다.
@@ -220,7 +227,7 @@ export function runScript(input: {
   const spawnImpl = input.spawnImpl ?? spawn;
   const terminateImpl = input.terminateImpl ?? killScriptTree;
   const cmd = input.runtime === "node" ? process.execPath : findPython();
-  const before = input.projectRoot ? snapshotProject(input.projectRoot) : null;
+  const before = input.projectRoot ? snapshotProject(input.projectRoot, undefined, input.ignoreDirs) : null;
   // M7-5-b: POSIX 는 detached 로 띄워 프로세스 **그룹 리더**로 만든다.
   // 그래야 그룹 시그널이 손자까지 닿는다.
   const child = spawnImpl(cmd, [input.scriptAbs], {
@@ -414,12 +421,12 @@ if (pid !== undefined) input.onChild?.(pid, child);
  * 바깥을 망가뜨리면 아무도 모른다.
  */
 export function outsideChanges(
-  input: { projectRoot?: string },
+  input: { projectRoot?: string; ignoreDirs?: string[] },
   before: Snapshot | null,
   limits?: { fileCap?: number; hashTotalBytes?: number; hashFileCap?: number },
 ): string[] | null {
   if (!before || !input.projectRoot) return null;
-  const after = snapshotProject(input.projectRoot, limits);
+  const after = snapshotProject(input.projectRoot, limits, input.ignoreDirs);
   const diff = diffSnapshot(before, after);
   if (after.skipped || before.skipped) {
     // 스냅샷이 불완전하면 "없음"이 아니라 "판단 불가"를 함께 알린다
