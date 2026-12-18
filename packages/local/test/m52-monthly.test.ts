@@ -118,14 +118,19 @@ function fullText(abs: string): string[] {
   return (JSON.parse(raw) as { texts: string[] }).texts;
 }
 
+// M19-fix F4: python 기동은 부하에 따라 느리다 (openpyxl import 실측 1.2~3.7s,
+// 병렬 전체 스위트에서는 15s 초과). 1회만 확인하고 캐시하며 타임아웃을 넉넉히 둔다.
+let pyLibsChecked = false;
 function requirePyLibs(): void {
+  if (pyLibsChecked) return;
   for (const lib of ["openpyxl", "pptx"]) {
     try {
-      execFileSync("python", ["-c", `import ${lib}`], { timeout: 15000, env: PY_ENV });
+      execFileSync("python", ["-c", `import ${lib}`], { timeout: 120000, env: PY_ENV });
     } catch {
       throw new Error(`${lib} 필요: pip install ${lib}`);
     }
   }
+  pyLibsChecked = true;
 }
 
 beforeEach(() => {

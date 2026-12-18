@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+﻿import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { compareNodeIds } from "@proof/shared/ids.js";
@@ -81,6 +81,7 @@ import {
   writeBrief,
 } from "../services/brief.js";
 import { parallelGroups } from "../services/parallel-groups.js";
+import { isLlmBaseUrlConfigured } from "../services/llm-settings.js";
 import { appendNodeLog, readNodeEvents, type NodeIteration } from "../services/node-log.js";
 import {
   inferPathRole,
@@ -335,8 +336,18 @@ export async function runSession(opts: RunOptions): Promise<RunReport> {
       { code: "bad_request" },
     );
   }
-  const store = new FileStore(opts.procforgeDir);
-  // M6-5: 원격 core면 세션·노드를 가져와 로컬에 하이드레이트 후 기존 경로
+    const store = new FileStore(opts.procforgeDir);
+    // M19-fix F1: opencode 주소가 설정에 없으면 기본 5552 를 쓴다는 사실을 남긴다
+    // (운영 인스턴스로 AI 호출이 새는 것을 사람이 바로 보게).
+    // M19-fix F1: opencode 주소가 설정에 없으면 기본 5552 를 쓴다는 사실을 남긴다
+    // (운영 인스턴스로 AI 호출이 새는 것을 사람이 바로 보게).
+    if (!isLlmBaseUrlConfigured(opts.procforgeDir)) {
+      appendRunLog(opts.procforgeDir, opts.runId ?? "", {
+        level: "info",
+        message: "opencode 주소 미설정 — 기본 5552 사용",
+      });
+    }
+    // M6-5: 원격 core면 세션·노드를 가져와 로컬에 하이드레이트 후 기존 경로
   // 그대로 실행 (run fs·산출물은 로컬).
   // M6.1-2: record도 허용. golden은 pfWriteGolden으로 core에 반영.
   if (opts.core) {
@@ -1494,7 +1505,13 @@ async function execNodeInner(
         { code: "bad_request" },
       );
     }
-    if (srv === "opencode" && nm === "bash" && opts.allowBash !== true) {
+    // M19-fix F2: 스크립트 인자가 있으면 도구 대신 스크립트가 실행된다 (아래 scriptEntry 경로).
+    // 그때는 bash 가 실제로 호출되지 않으므로 allowBash 가드도 적용하지 않는다
+    // (확정 시 allowBash 로 통과한 절차서가 실행에서 거부되던 불일치).
+    const hasScriptArg = Object.values(n.args ?? {}).some(
+      (s) => s !== null && typeof s === "object" && (s as { kind?: unknown }).kind === "script",
+    );
+    if (srv === "opencode" && nm === "bash" && opts.allowBash !== true && !hasScriptArg) {
       throw Object.assign(
         new Error(`runner에서 bash 실행 불가 (allowBash 필요)`),
         { code: "bad_request" },

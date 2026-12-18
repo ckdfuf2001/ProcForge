@@ -5,6 +5,7 @@
 
 | 날짜(KST) | HEAD | 단계 | 증상(원문 1줄) | 최고 커밋 메모리 | 단독 재실행 |
 |---|---|---|---|---|---|
+| 2026-12-19 | `881ee9f` | L3 3-test (inprocess, --maxWorkers=2) | `m52-monthly > a: 9월만 분해·strict 0 + b: 10월 실행·9월 잔재 0건`: `Error: openpyxl 필요: pip install openpyxl` (`requirePyLibs`, execFileSync 15s 타임아웃) — 4회 연속(dev-verify 3회 + 새 클론 1회), 동일 워커 설정 직접 실행·단독 실행은 전부 green | C: 36.6GB | 환경(부하) — openpyxl import 실측 1.2~3.7s(단독), 병렬 전체 스위트에서 15s 초과. 해당 테스트만 타임아웃 120s + 라이브러리 확인 1회 캐시로 수정(M19-fix F4) |
 | 2026-11-04 | M9-1-exit 미적용 코드 (파일 수로 추정) | L3 3-test | `M3 runner > CLI positional UUID는 세션으로 해석`: `expected 3221226505 to be 1` (`test/m3-runner.test.ts`) | 미측정 | 이후 exitCode 전환(`a3690bb`)으로 해소 — flake 아님, 기지 버그 |
 | 2026-11-04 | `568dc2d` 전후 (파일 수로 추정) | L3 3-test | `script-run.test.ts > 비정상 종료·비JSON·타임아웃은 throw`: `expected [Function] to throw error matching /타임아웃/ but got '스크립트 비정상 종료(3221225773): ...pf-script-...slow.mjs'` + `Error: Worker exited unexpectedly` (`packages/local/src/runner/script-run.test.ts`, tinypool 워커) | 미측정 | green — 환경(커밋 한도, `3221225773=0xC000012D` 근거) |
 | 2026-11-05 | `5ab9712` | L3 3-test | `Error: Worker exited unexpectedly` (tinypool, `packages/local` 스위트) | 미측정 (사후 18GB) | 3회차 green — 환경 |

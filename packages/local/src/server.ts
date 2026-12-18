@@ -83,6 +83,10 @@ export const TOOL_NAMES = [
 
 export const READ_ONLY_TOOLS = ["pf_tree", "pf_get_node", "pf_find"] as const;
 
+/** M19-fix F3: 에이전트가 따를 핵심 규칙 1줄 (도구 설명·webui 첫 메시지 규칙 공용). */
+export const PROOF_RULE =
+  "1) pf_find로 먼저 찾는다 2) 찾았으면 이름·값을 보여주고 사용자 확인을 받은 뒤 pf_run_start 3) 실행이 실패하면 직접 대신하지 말고 실패 내용을 보고하고 지시를 기다린다 4) 없으면 pf_start로 분해";
+
 export const HINTS: Record<string, string> = {
   bad_request: "입력을 고쳐 재호출하라.",
   bad_args:
@@ -462,7 +466,7 @@ export function buildServer(deps: ServerDeps): McpServer {
       title: "절차서 찾기",
       description: [
         "기존 절차서를 이름·목표·단계 목표로 찾는다 (읽기 전용, LLM 없음).",
-        "핵심 규칙: 먼저 찾고(pf_find) → 1회 확인 → 실행(pf_run_start)한다. 없으면 분해(pf_start)한다.",
+        `규칙: ${PROOF_RULE}`,
         "인자: query(필수, 자연어 또는 이름 일부), limit(선택, 기본 3·최대 5).",
         "각 결과: name, goal, steps, params, lastRun, score. 다음: 결과 확인 후 pf_run_start.",
       ].join("\n"),
@@ -610,7 +614,7 @@ export function buildServer(deps: ServerDeps): McpServer {
       title: "live 실행 시작",
       description: [
         "확정 절차서를 새 데이터로 live 실행한다.",
-        "핵심 규칙: 먼저 찾고(pf_find) → 1회 확인 → 실행한다. 없으면 분해(pf_start)한다.",
+        `규칙: ${PROOF_RULE}`,
         "procedure(필수, 절차서 이름), params(선택, 재바인딩 값), hostSessionId(선택, 이 실행을 요청한 채팅 세션 id).",
         "runId·세션 반환. 다음: pf_run_next(runId)로 단계 진행.",
       ].join("\n"),

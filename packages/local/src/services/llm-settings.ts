@@ -83,6 +83,13 @@ export function loadLlmSettings(procforgeDir: string): LlmSettings {
   }
 }
 
+/** M19-fix F1: settings.json 에 llm.baseUrl 이 실제로 적혀 있는지 (기본값 5552 로 떨어지는 것과 구분). */
+export function isLlmBaseUrlConfigured(procforgeDir: string): boolean {
+  const raw = readRaw(procforgeDir);
+  const llm = raw.llm as Record<string, unknown> | undefined;
+  return !!llm && typeof llm === "object" && typeof llm.baseUrl === "string" && llm.baseUrl.trim().length > 0;
+}
+
 export function saveLlmSettings(procforgeDir: string, llm: LlmSettings): LlmSettings {
   const validated = validateLlm(llm);
   const raw = readRaw(procforgeDir);

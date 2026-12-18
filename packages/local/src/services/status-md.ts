@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { writeAtomicFile } from "../fsutil.js";
 import type { RunState } from "./run-state.js";
 import { readRunLog } from "../services/run-log.js";
+import { isLlmBaseUrlConfigured } from "./llm-settings.js";
 
 // M19-core: runs/<id>/STATUS.md - 사람이 읽는 체크리스트.
 // state.json 이 바뀔 때마다 writeRunState 가 재생성한다.
@@ -85,6 +86,10 @@ export function renderStatusMd(procforgeDir: string, state: RunState): string {
   }
   if (state.failedNodeId) lines.push(`실패: 노드 ${state.failedNodeId}`);
   lines.push(`갱신: ${state.updatedAt}`);
+  // M19-fix F1: 기본 5552 로 떨어지면 사람이 바로 보게 남긴다.
+  if (!isLlmBaseUrlConfigured(procforgeDir)) {
+    lines.push("opencode 주소 미설정 — 기본 5552 사용");
+  }
   lines.push("");
   if (steps.length === 0) {
     lines.push("(절차서 노드 정보 없음)");

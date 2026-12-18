@@ -1283,11 +1283,14 @@ export class CoreService implements CoreClient {
                 `${input.tool!.server}/${input.tool!.name}`,
               )
             ) {
-              throw err(
+              throw pfError(
                 "bad_request",
                 `runner에서 실행할 수 없음: ${input.tool!.server}/${input.tool!.name}. ` +
                   `대안: MCP 도구로 다시 확정하거나 kind:"script"로 확정하라 ` +
                   `(bash로 실행한 내용은 scripts/<노드>.py|mjs로 옮겨라).`,
+                input.tool!.name === "bash"
+                  ? '예: allowBash:true 를 함께 보내거나 argSpecs: {"command": {"kind":"script","file":"scripts/1.py","runtime":"python"}} 로 확정하라.'
+                  : undefined,
               );
             }
             // M5.8.1-1: 경로 역할(in/out/inout) 확정 시 검증. 명령 문자열은 경로가
