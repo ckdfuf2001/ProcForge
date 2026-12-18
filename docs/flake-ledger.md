@@ -1,4 +1,4 @@
-# flake 장부 (M9-tmp-fix)
+﻿# flake 장부 (M9-tmp-fix)
 
 같은 증상이 3건 더 쌓이면 별도 조사로 돌린다. "환경" 분류는 워커 사망·OS kill 등
 프로세스 수준 증거가 있을 때만 적는다. 날짜는 KST.
@@ -22,3 +22,4 @@
 | 2026-11-15 | bf990e3 | CI e2e (run 43720145974) | m112-ui-e2e 120s timeout: 3번째 실행 클릭이 disabled 버튼에서 `element is not enabled` 반복. 로컬 L3 e2e는 green | C: 20062093312B | 제품 결함 — procName 전환 clear를 stale setInfo가 덮어씀. epoch 가드(runIdRef/procRef)로 수정 (92a96ee), CI #365 success (C: 값 출처: [M11-2-ui] 단계 0 `(Get-PSDrive C).Free` 측정) |
 | 2026-12-03 | 13eb948 | L3 3-test (loopback) | `m9-exit > 카탈로그 3초` 3,895ms > 3,000ms, hang 방지 repair/trace/export timedOut | C: 12369645568B | 환경(부하) — 비교 측정 HEAD 13eb948 3회 596/698/636ms, 기준 8381bd1 3회 774/605/1316ms, 양쪽 모두 7 passed. 판정은 L3 부하로 흔들린 것 |
 | 2026-12-03 | 13eb948 | L3 3-test (loopback) | `m52-monthly` 2건 `Error: openpyxl 필요: pip install openpyxl` | C: 12366069760B | 설치 미실행(이미 3.1.5), L3에서만 실패, 원인 미확정(추정: PATH의 WindowsApps 스텁). 단독 3모드 6 passed, 이후 L3 green |
+| 2026-12-18 | 2ed6bdc | L3 3-test (loopback) | `script-run.test.ts > 비정상 종료·비JSON·타임아웃은 throw` FAIL (같은 실행에서 inprocess·remote는 138 passed, loopback만 `1 failed \| 137 passed`). 단언 상세·실제 ms는 로그에 없음(미확인). 테스트 타임아웃 값 300ms (`packages/local/test/script-run.test.ts:70`) | C: 43440128000B | green — HEAD loopback 단독 10/10, badef23 테스트 원본 loopback 단독 10/10. `git diff badef23..HEAD --stat`에 script-run 관련 파일 0건 → 부하 flake로 판정 |
