@@ -67,6 +67,7 @@ const EXPECTED_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   pf_advise: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   pf_tree: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   pf_get_node: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  pf_find: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   pf_lock: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   pf_reopen: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   pf_edit_args: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -95,7 +96,7 @@ describe("tools/list 스냅샷 (결정적 순서·annotations)", () => {
     }
   });
 
-  it("READ_ONLY 모드: 읽기 2종만", async () => {
+  it("READ_ONLY 모드: 읽기 3종만", async () => {
     const { client } = testStack(pfdir);
     const app = new ProcForgeApp({ core: client, procforgeDir: pfdir, projectRoot: root });
     const server = buildServer({ app, procforgeDir: pfdir, readOnly: true });

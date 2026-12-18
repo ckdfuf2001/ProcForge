@@ -13,9 +13,12 @@ useTmpCleanup();
 // M7-1-6: 저장소 위치 단일화.
 
 describe("store-dir", () => {
-  it("우선순위: flag > PROCFORGE_DIR > 기본값", () => {
+  it("우선순위: flag > PROCFORGE_DIR > 기존 .procforge > proof", () => {
     const cwd = makeTmp("pf-sd-");
     const dir = makeTmp("pf-sddir-");
+    // M19: 기본값은 <cwd>/proof. 기존 .procforge 가 있으면 그대로 쓴다 (하위 호환).
+    expect(resolveStoreDir({ cwd })).toBe(join(cwd, "proof"));
+    mkdirSync(join(cwd, ".procforge"));
     expect(resolveStoreDir({ cwd })).toBe(join(cwd, ".procforge"));
     expect(
       resolveStoreDir({

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { readEnvPair } from "@proof/shared/env-compat.js";
 import { createApp, DEFAULT_SESSION_TTL_MS } from "./app/bootstrap.js";
 import { runStdio } from "./server.js";
-import { resolveStoreDir } from "./app/store-dir.js";
+import { resolveStoreDir, ensureProofDir } from "./app/store-dir.js";
 
 // M9-1-1: PROOF_* 우선, PROCFORGE_* 대체. 보안 5종 중 READ_ONLY·STRICT_SANDBOX는
 // 두 이름 값이 다르면 기동 오류로 종료한다.
@@ -17,6 +17,8 @@ const procforgeDir = resolveStoreDir({
   env: process.env,
   cwd: projectRoot,
 });
+// M19: 폴더 생성 + 레포 안이면 .git/info/exclude 1줄 보장 (.gitignore 불변).
+ensureProofDir(procforgeDir);
 const readOnly = readEnvPair(env, "PROOF_READ_ONLY", "PROCFORGE_READ_ONLY", { onConflict: "fail" }) === "1";
 const ttlDays = Number(readEnvPair(env, "PROOF_SESSION_TTL_DAYS", "PROCFORGE_SESSION_TTL_DAYS") ?? "30");
 const sessionTtlMs =

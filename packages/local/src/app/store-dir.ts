@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readEnvPair } from "@proof/shared/env-compat.js";
 
@@ -8,8 +8,8 @@ import { readEnvPair } from "@proof/shared/env-compat.js";
 // PROOF_DIR(대체 PROCFORGE_DIR, opencode.json MCP env)으로 저장소를 한 곳에 고정한다.
 
 /**
- * procforgeDir 결정. 우선순위:
- * 명시 플래그 > PROOF_DIR(대체 PROCFORGE_DIR, 저장소 직접 지정) > <cwd>/.procforge (기본값 규칙 1개).
+ * procforgeDir 결정. 우선순위 (M19 확정):
+ * 명시 플래그 > PROOF_DIR(대체 PROCFORGE_DIR) > 기존 <cwd>/.procforge(하위 호환) > <cwd>/proof.
  */
 export function resolveStoreDir(opts: {
   flag?: string;
@@ -26,7 +26,78 @@ export function resolveStoreDir(opts: {
       : undefined,
   });
   if (raw) return resolve(raw);
-  return resolve(join(cwd, ".procforge"));
+  // M19: 기존 저장소가 있으면 그대로 쓴다 (마이그레이션 없음). 없으면 레포 안 proof/.
+  const legacy = resolve(join(cwd, ".procforge"));
+  if (existsSync(legacy)) return legacy;
+  return resolve(join(cwd, "proof"));
+}
+
+/** .git 이 파일(worktree)이면 실제 git 디렉터리를 따라간다. */
+function gitDirOf(gitPath: string): string {
+  try {
+    if (statSync(gitPath).isDirectory()) return gitPath;
+    const first = (readFileSync(gitPath, "utf8").split(/\r?\n/)[0] ?? "").trim();
+    const m = /^gitdir:\s*(.+)$/.exec(first);
+    if (!m) return gitPath;
+    const p = m[1]!.trim();
+    const abs = isAbsolute(p) ? p : resolve(dirname(gitPath), p);
+    // worktree 의 info/exclude 는 공통 디렉터리에 있다.
+    const common = join(abs, "commondir");
+    if (existsSync(common)) {
+      const c = readFileSync(common, "utf8").trim();
+      return isAbsolute(c) ? c : resolve(abs, c);
+    }
+    return abs;
+  } catch {
+    return gitPath;
+  }
+}
+
+/**
+ * M19: Proof 폴더를 만들고, git 레포 안이면 .git/info/exclude 에 상대경로 1줄을 보장한다.
+ * .gitignore 는 건드리지 않는다. 이미 있는 줄은 다시 쓰지 않는다.
+ */
+export function ensureProofDir(dir: string): void {
+  const abs = resolve(dir);
+  mkdirSync(abs, { recursive: true });
+  let cur = abs;
+  let repoRoot: string | undefined;
+  let gitDir: string | undefined;
+  for (;;) {
+    const g = join(cur, ".git");
+    if (existsSync(g)) {
+      repoRoot = cur;
+      gitDir = gitDirOf(g);
+      break;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  if (!repoRoot || !gitDir) return;
+  const rel = relative(repoRoot, abs).split("\\").join("/");
+  if (!rel || rel.startsWith("..")) return;
+  const line = `/${rel}/`;
+  const excludePath = join(gitDir, "info", "exclude");
+  let text = "";
+  try {
+    text = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
+  } catch {
+    return;
+  }
+  const variants = new Set([line, `/${rel}`, `${rel}/`, rel]);
+  const present = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .some((l) => variants.has(l));
+  if (present) return;
+  try {
+    mkdirSync(dirname(excludePath), { recursive: true });
+    const prefix = text.length > 0 && !text.endsWith("\n") ? "\n" : "";
+    appendFileSync(excludePath, `${prefix}${line}\n`, "utf8");
+  } catch {
+    // exclude 실패는 폴더 사용을 막지 않는다.
+  }
 }
 
 /** 연결 id 발급 (M7-1-7. 어댑터는 node: 직접 import 금지라 여기서 제공) */

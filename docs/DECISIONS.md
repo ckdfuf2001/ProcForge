@@ -1297,3 +1297,8 @@ argv: [...]}` 고정. runner는 run fs에서 직접 실행해 stdout을 golden�
 ## M18
 
 - [M18-0] 단독 앱에서 webui 메뉴 통합으로: Proof는 할 일/트리/진행률/승인/새 할 일만 맡고 모델·키·권한·opencode 서버는 webui가 맡는다. 단독 실행(pnpm pf ui)은 유지하고 추가만 한다.
+
+## M19
+
+- [M19-core] 파일 중심 구조: 파일이 진짜 상태(`<repo>/proof/`), MCP는 에이전트 입구, UI는 보기 창. `pf_find` 추가로 MCP 도구 22개 이후 개수 고정 (M17-0의 21개에서 +1). 계약 문서: docs/state-format.md.
+

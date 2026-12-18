@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { readEnvPair } from "@proof/shared/env-compat.js";
 import { resolveStoreDir } from "./store-dir.js";
 
@@ -119,13 +119,12 @@ export function resolveDirs(
   );
   // M7-1-6: PROCFORGE_DIR 우선 (opencode.json MCP env로 저장소 고정).
   // M9-1-1: PROOF_DIR 우선 (store-dir.ts에서 처리).
-  const procforgeDir = values.dir
-    ? resolve(join(projectRoot, ".procforge"))
-    : resolveStoreDir({
-        flag: values["procforge-dir"],
-        env,
-        cwd: projectRoot,
-      });
+  // M19: --dir 여도 같은 규칙 (PROOF_DIR > 기존 .procforge > <dir>/proof).
+  const procforgeDir = resolveStoreDir({
+    flag: values["procforge-dir"],
+    env,
+    cwd: projectRoot,
+  });
   return { projectRoot, procforgeDir };
 }
 

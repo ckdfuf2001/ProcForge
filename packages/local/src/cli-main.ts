@@ -1,4 +1,5 @@
 import { parseCliArgs, readLocalVersion, resolveDirs, normalizeCliPath } from "./app/cli-args.js";
+import { ensureProofDir } from "./app/store-dir.js";
 import type { CliValues } from "./app/cli-args.js";
 import { createApp } from "./app/bootstrap.js";
 import { createUiServer, isPortInUse, openUrl } from "./app/ui-server.js";
@@ -329,6 +330,8 @@ export function isPortError(e: unknown, port: number): boolean {
 
 async function cmdUi(): Promise<number> {
   const { projectRoot, procforgeDir } = resolveDirs(values, process.env);
+  // M19: 폴더 생성 + 레포 안이면 .git/info/exclude 1줄 보장 (.gitignore 불변).
+  ensureProofDir(procforgeDir);
   const portRaw = values.port;
   const port = portRaw === undefined ? 0 : Number(portRaw);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {

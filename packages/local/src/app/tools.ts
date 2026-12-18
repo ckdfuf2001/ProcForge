@@ -17,6 +17,7 @@ export const APP_METHODS = {
   pf_advise: "advise",
   pf_tree: "tree",
   pf_get_node: "getNode",
+  pf_find: "findProcedures",
   pf_lock: "lock",
   pf_reopen: "reopen",
   pf_edit_args: "editArgs",

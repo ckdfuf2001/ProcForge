@@ -201,6 +201,20 @@ export const PfTreeOutputSchema = z.object({
   nextCursor: z.number().nullable(),
 });
 export const PfGetNodeOutputSchema = z.object({ node: NodeSchema });
+export const FindResultSchema = z.object({
+  name: z.string(),
+  goal: z.string(),
+  steps: z.number(),
+  params: z.array(z.object({ name: z.string(), required: z.boolean() })),
+  lastRun: z
+    .object({ status: z.string(), at: z.string() })
+    .nullable(),
+  score: z.number(),
+});
+export const PfFindOutputSchema = z.object({
+  results: z.array(FindResultSchema),
+  total: z.number(),
+});
 export const PfLockOutputSchema = z.object({
   node: NodeSummarySchema,
   revision: z.number().optional(),
@@ -341,6 +355,7 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodTypeAny> = {
   pf_advise: PfAdviseOutputSchema,
   pf_tree: PfTreeOutputSchema,
   pf_get_node: PfGetNodeOutputSchema,
+  pf_find: PfFindOutputSchema,
   pf_lock: PfLockOutputSchema,
   pf_reopen: PfReopenOutputSchema,
   pf_edit_args: PfEditArgsOutputSchema,

@@ -255,6 +255,13 @@ export const GetNodeInputSchema = z.object({
 });
 export type GetNodeInput = z.infer<typeof GetNodeInputSchema>;
 
+/** M19-core: 절차서 찾기 (읽기 전용, LLM 없음). 이름·목표·단계 목표 키워드 점수. */
+export const FindInputSchema = z.object({
+  query: z.string().min(1).max(500),
+  limit: z.number().int().min(1).max(5).optional(),
+});
+export type FindInput = z.infer<typeof FindInputSchema>;
+
 /** M8-ui2: 분해 라운드 1건 (읽기 전용, touch 없음) */
 /**
  * M8-1-0: 라운드 아래 노드 이벤트 1건.
@@ -364,6 +371,8 @@ export type FinalizeInput = z.infer<typeof FinalizeInputSchema>;
 export const RunStartInputSchema = z.object({
   procedure: z.string().regex(PROCEDURE_NAME_RE, "procedure 이름 규칙 위반"),
   params: z.record(z.string()).optional(),
+  /** M19-core: 실행을 요청한 채팅 세션 (채팅 ↔ 실행 연결, 선택). */
+  hostSessionId: z.string().min(1).max(128).optional(),
 });
 export type RunStartInput = z.infer<typeof RunStartInputSchema>;
 

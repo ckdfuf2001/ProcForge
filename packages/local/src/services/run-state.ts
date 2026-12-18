@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomicFile } from "../fsutil.js";
+import { writeStatusMd } from "./status-md.js";
 
 // run 상태 저장소 (M5). runs/<runId>/state.json. App 경유, 어댑터 직접 호출 금지.
 
@@ -12,6 +13,8 @@ export type RunState = {
   sessionId: string;
   procedure: string;
   params: Record<string, string>;
+  /** M19-core: 실행을 요청한 채팅 세션 (채팅 ↔ 실행 연결, 선택) */
+  hostSessionId?: string;
   /** 미실행 노드 (순서대로) */
   /** 절차서 디렉터리 (M5.5-3 state.json 위치. 미지정 시 procedures/<procedure>) */
   procedureDir?: string;
@@ -97,5 +100,12 @@ export function readRunState(procforgeDir: string, runId: string): RunState | un
 export function writeRunState(procforgeDir: string, state: RunState): void {
   const p = runStatePath(procforgeDir, state.runId);
   mkdirSync(dirname(p), { recursive: true });
-  writeAtomicFile(p, JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2));
+  const full: RunState = { ...state, updatedAt: new Date().toISOString() };
+  writeAtomicFile(p, JSON.stringify(full, null, 2));
+  // M19-core: 사람이 읽는 체크리스트 재생성. 실패해도 실행을 막지 않는다.
+  try {
+    writeStatusMd(procforgeDir, full);
+  } catch {
+    // state.json 이 진짜 상태다.
+  }
 }

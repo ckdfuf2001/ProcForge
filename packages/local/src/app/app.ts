@@ -178,6 +178,8 @@ import {
 import {
   listProceduresWithLatest,
   filterProcedures,
+  similarityScore,
+  SIMILARITY_THRESHOLD,
   type SimilarProcedure,
 } from "../services/similar.js";
 import {
@@ -4386,6 +4388,69 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
   }
 
   
+  /**
+   * M19-core: 절차서 찾기 (읽기 전용, LLM 호출 없음).
+   * 이름·전체 목표(루트 노드)·단계 목표를 대상으로 키워드 + 한글 2글자 묶음 점수.
+   */
+  async findProcedures(a: {
+    query: string;
+    limit?: number;
+  }): Promise<{
+    results: {
+      name: string;
+      goal: string;
+      steps: number;
+      params: { name: string; required: boolean }[];
+      lastRun: { status: string; at: string } | null;
+      score: number;
+    }[];
+    total: number;
+  }> {
+    const query = typeof a.query === "string" ? a.query.trim() : "";
+    const limit = Math.min(Math.max(1, Math.floor(a.limit ?? 3)), 5);
+    const items = listProceduresWithLatest(this.procforgeDir);
+    const scored: {
+      name: string;
+      goal: string;
+      steps: number;
+      params: { name: string; required: boolean }[];
+      lastRun: { status: string; at: string } | null;
+      score: number;
+    }[] = [];
+    for (const it of items) {
+      let doc;
+      try {
+        doc = loadProcedureDoc(this.procforgeDir, it.name).doc;
+      } catch {
+        continue; // 손상 절차서는 찾기에서 제외
+      }
+      const root = doc.nodes.find((n) => n.parentId === null) ?? doc.nodes[0];
+      const goal = root?.goal ?? "";
+      const stepGoals = doc.nodes.filter((n) => n !== root).map((n) => n.goal).join(" ");
+      // 점수 = 세 대상(이름·전체 목표·단계 목표) 중 최고 유사도.
+      // 키워드 부분일치 + 한글 2글자 묶음은 similarityScore 가 계산한다.
+      const score = Math.max(
+        similarityScore(query, it.name),
+        similarityScore(query, goal),
+        similarityScore(query, stepGoals),
+      );
+      if (query.length > 0 && score < SIMILARITY_THRESHOLD) continue;
+      scored.push({
+        name: it.name,
+        goal,
+        steps: doc.nodes.filter((n) => (n.children ?? []).length === 0).length,
+        params: Object.entries(doc.params ?? {}).map(([k, v]) => ({
+          name: k,
+          required: v.required === true,
+        })),
+        lastRun: it.latest ? { status: it.latest.status, at: it.latest.at } : null,
+        score: Math.round(score * 1000) / 1000,
+      });
+    }
+    scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.name < b.name ? -1 : 1));
+    return { results: scored.slice(0, limit), total: scored.length };
+  }
+
   /** M11-1: 절차서별 실행 결과 기반 진행률 (읽기 전용 집계, MCP 없음). */
   async listProcedureProgress(): Promise<ProcedureProgress[]> {
     return listProcedureProgress(this.procforgeDir);
@@ -5263,7 +5328,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       /* driveRun 이 스스로 로그/해제를 처리한다 */
     });
   }
-  async runStart(a: { procedure: unknown; params?: unknown }): Promise<{
+  async runStart(a: {
+    procedure: unknown;
+    params?: unknown;
+    hostSessionId?: unknown;
+  }): Promise<{
     runId: string;
     sessionId: string;
     procedure: string;
@@ -5274,7 +5343,26 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const params = (a.params ?? {}) as Record<string, string>;
     // M6-0: @날짜 param 1회 해석 (run 기록에는 해석값 저장).
     const liveParams = resolveDateParams(params).params;
-    const { doc, dir } = loadProcedureDoc(this.procforgeDir, ref);
+    let doc;
+    let dir: string;
+    try {
+      ({ doc, dir } = loadProcedureDoc(this.procforgeDir, ref));
+    } catch (e) {
+      // M19-core: 없으면 막다른 길이 아니라 찾기로 안내 (비슷한 이름 최대 3개).
+      if ((e as { code?: string } | null)?.code === "not_found") {
+        const similar = filterProcedures(
+          listProceduresWithLatest(this.procforgeDir),
+          ref,
+          3,
+        ).map((x) => x.name);
+        const hint =
+          similar.length > 0
+            ? `pf_find로 찾아라. 비슷한 이름: ${similar.join(", ")}`
+            : "pf_find로 찾아라. 일치하는 절차서가 없으면 pf_start로 새로 분해하라.";
+        throw Object.assign(e as Error, { hint });
+      }
+      throw e;
+    }
     // M6.1-2: import도 core 경로 (inprocess 포함 단일 경로).
     // 파일 복사(fixtures·cassettes·scripts)는 로컬 runner용으로 병행.
     const { sessionId } = await this.core.pfImportProcedure({
@@ -5283,6 +5371,10 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     });
     copyImportFiles(this.procforgeDir, doc.name, sessionId);
     const runId = randomUUID();
+    const hostSessionId =
+      typeof a.hostSessionId === "string" && a.hostSessionId.length > 0
+        ? a.hostSessionId
+        : undefined;
     writeRunState(this.procforgeDir, {
       version: 1,
       runId,
@@ -5290,6 +5382,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       procedure: doc.name,
       procedureDir: dir,
       params: liveParams,
+      ...(hostSessionId !== undefined ? { hostSessionId } : {}),
       pending: [],
       done: [],
       supplied: {},
