@@ -88,7 +88,7 @@ async function startFake(): Promise<void> {
       if (mode === "fail") return json({ error: "boom" }, 500);
       return json({});
     }
-    if (p === "/session/ses-agent-1/message") {
+    if (p === "/session/ses-agent-1/message" || p === "/api/session/ses-agent-1/message") {
       return json([
         { info: { role: "user" }, parts: [] },
         { info: { role: "assistant" }, parts: [{ type: "text", text: "agent done" }] },

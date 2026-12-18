@@ -188,11 +188,14 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
       await sleep(pollMs);
     }
 
-    const result = await f(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
+    // 구 경로(/session/:id/message)는 세션에 따라 400을 주므로 API 경로를 쓴다.
+    const result = await f(`${base}/api/session/${encodeURIComponent(sessionId)}/message`, {
       signal: ctrl.signal,
     });
-    ensure(result, `GET /session/${sessionId}/message`);
-    return { text: extractText(await result.json()), sessionId };
+    ensure(result, `GET /api/session/${sessionId}/message`);
+    const raw = (await result.json()) as unknown;
+    const rows = Array.isArray(raw) ? raw : ((raw as { data?: unknown }).data ?? []);
+    return { text: extractText(rows), sessionId };
   } catch (e) {
     if (e instanceof AgentFailure) throw e;
     const ie = interrupt();
