@@ -383,6 +383,7 @@ describe("M16-6 agent 담당", () => {
     const node = (await app.listRunNodes({ runId: rep.runId })).nodes.find((n) => n.nodeId === "1.1");
     expect(node?.output?.text).toBe("agent done");
     expect(node?.output?.sessionId).toBe("ses-agent-1");
+    expect(calls).toContain("GET /api/session/ses-agent-1/message");
   }, 30000);
 
   it("⑩ abort가 500이어도 결과 그대로 + log에 'agent abort 실패' 1줄", async () => {
