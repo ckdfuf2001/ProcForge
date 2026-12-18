@@ -304,6 +304,17 @@ export const PfRunNextOutputSchema = z.discriminatedUnion("kind", [
     instruction: z.string(),
   }),
   z.object({
+    kind: z.literal("need_agent"),
+    runId: z.string(),
+    sessionId: z.string(),
+    nodeId: z.string(),
+    instruction: z.string(),
+    briefPath: z.string(),
+    reportPath: z.string(),
+    role: z.string(),
+    tier: z.string(),
+  }),
+  z.object({
     kind: z.literal("done"),
     runId: z.string(),
     sessionId: z.string(),

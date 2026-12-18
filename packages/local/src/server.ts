@@ -380,7 +380,29 @@ export function buildServer(deps: ServerDeps): McpServer {
       outputSchema: OUTPUT_SCHEMAS["pf_approve"] as never,
       annotations: WRITE_ANN,
     },
-    H("pf_approve"),
+    // M19 결정 6: 외부 영향(sideEffect external) 단계 승인은 사람 채널(UI·CLI)에서만.
+    async (a: unknown) => {
+      const args = a as { sessionId?: unknown; nodeId?: unknown };
+      if (typeof args.sessionId === "string" && typeof args.nodeId === "string") {
+        try {
+          const { node } = await app.getNode({
+            sessionId: args.sessionId,
+            nodeId: args.nodeId,
+          });
+          if ((node as { sideEffect?: string }).sideEffect === "external") {
+            return errResult(
+              Object.assign(
+                new Error("외부 영향 단계는 사람 화면에서 승인해야 합니다"),
+                { code: "conflict" },
+              ),
+            );
+          }
+        } catch {
+          // 노드 조회 실패는 아래 원래 approve 오류로 이어진다.
+        }
+      }
+      return H("pf_approve")(a);
+    },
   );
 
   R(

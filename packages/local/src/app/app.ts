@@ -182,6 +182,8 @@ import {
   SIMILARITY_THRESHOLD,
   type SimilarProcedure,
 } from "../services/similar.js";
+import { loadAgents, loadExecutor } from "../services/agents-json.js";
+import { briefPath, checkReport, reportPath } from "../services/brief.js";
 import {
   listProcedureProgress,
   type ProcedureProgress,
@@ -251,6 +253,8 @@ export const PROMPT_TEXT = [
   "8. 앞 노드 출력과 같은 값은 fixed로 박지 말고 ref로 받아온다.",
   '   예: 표 셀은 "$1.1.rows", 합계는 "$1.1.total".',
   "9. pf_split의 각 하위 노드에 why(왜 이렇게 나눴는지 1줄)를 쓴다.",
+  "10. 단계마다 담당 에이전트(역할·시스템 프롬프트·tier: cheap/standard/best)와 병렬 가능 여부를 제안한다.",
+  "    모델 이름은 제안하지 않는다 (tier만). 병렬은 서로 독립인 단계만이다.",
 ].join("\n");
 
 /** M7-1: 세션 목록 1행 (core 요약 + 로컬 부가. 판단 없음. UI가 배지를 붙인다) */
@@ -4088,12 +4092,15 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     agentFetch?: typeof fetch;
     agentPollMs?: number;
     agentModel?: { providerID: string; modelID: string };
+    agentExecutor?: "opencode-http" | "host" | "none";
   } {
     const llm = loadLlmSettings(this.procforgeDir);
     return {
       ...(this.agentDeps.baseUrl ?? llm.baseUrl ? { agentBaseUrl: this.agentDeps.baseUrl ?? llm.baseUrl } : {}),
       ...(this.agentDeps.fetchImpl ? { agentFetch: this.agentDeps.fetchImpl } : {}),
       ...(this.agentDeps.pollMs !== undefined ? { agentPollMs: this.agentDeps.pollMs } : {}),
+      // M19-agents: 실행기 선택도 Proof 설정을 따른다 (기본 opencode-http).
+      agentExecutor: loadExecutor(this.procforgeDir),
       ...(() => {
         const m = parseModel(llm.model, llm.provider);
         return m ? { agentModel: m } : {};
@@ -5419,6 +5426,17 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         instruction: string;
       }
     | {
+        kind: "need_agent";
+        runId: string;
+        sessionId: string;
+        nodeId: string;
+        instruction: string;
+        briefPath: string;
+        reportPath: string;
+        role: string;
+        tier: string;
+      }
+    | {
         kind: "done";
         runId: string;
         sessionId: string;
@@ -5509,9 +5527,11 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
       const m = /^need_generated:(.*)$/.exec(susp.detail ?? "");
       const kind = susp.detail === "need_human"
         ? ("need_human" as const)
-        : m
-          ? ("need_generated" as const)
-          : ("need_approval" as const);
+        : susp.detail === "need_agent"
+          ? ("need_agent" as const)
+          : m
+            ? ("need_generated" as const)
+            : ("need_approval" as const);
       const missing = m ? m[1].split(",").filter((s) => s.length > 0) : [];
       const pending = report.results
         .filter(
@@ -5560,6 +5580,9 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           inputs,
         };
       }
+      if (kind === "need_agent") {
+        return await this.needAgentPayload(runId, st, susp.nodeId);
+      }
       return {
         kind,
         runId,
@@ -5607,6 +5630,50 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     return `노드 ${nodeId} 수정: pf_tree 확인 후 pf_reopen → pf_edit_args 등으로 수정 → pf_confirm_leaf로 재확정.`;
   }
 
+  /** M19-agents: host 실행 대기(need_agent) 응답 - brief/report 경로와 역할 정보. */
+  private async needAgentPayload(
+    runId: string,
+    st: RunState,
+    nodeId: string,
+  ): Promise<{
+    kind: "need_agent";
+    runId: string;
+    sessionId: string;
+    nodeId: string;
+    instruction: string;
+    briefPath: string;
+    reportPath: string;
+    role: string;
+    tier: string;
+  }> {
+    const runDirAbs = join(this.procforgeDir, "runs", runId);
+    const assignees = this.readRunAssignees(runId, st.procedure);
+    const name = assignees[nodeId]?.name ?? "";
+    let role = "";
+    let tier = "standard";
+    try {
+      const cfg = loadAgents(this.procforgeDir);
+      const profile = cfg.agents.find((x) => x.name === name);
+      if (profile) {
+        role = profile.role;
+        tier = profile.tier;
+      }
+    } catch {
+      // agents.json 손상은 실행을 막지 않는다
+    }
+    return {
+      kind: "need_agent",
+      runId,
+      sessionId: st.sessionId,
+      nodeId,
+      instruction: `노드 ${nodeId}는 호스트가 실행할 AI 단계다. brief를 실행해 report를 작성하고 pf_run_supply(runId, nodeId, true)로 알린다.`,
+      briefPath: briefPath(runDirAbs, nodeId),
+      reportPath: reportPath(runDirAbs, nodeId),
+      role,
+      tier,
+    };
+  }
+
   /** run 다음 단계 (M5, MCP pf_run_next) */
   async runNext(a: {
     runId: unknown;
@@ -5638,6 +5705,9 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
           instruction: `노드 ${st.suspended.nodeId}에 생성값이 필요하다 (${missing.join(", ")}). pf_run_supply(runId, nodeId, value)로 제공하라.`,
           inputs,
         };
+      }
+      if (st.suspended.kind === "need_agent") {
+        return await this.needAgentPayload(runId, st, st.suspended.nodeId);
       }
       if (st.suspended.kind === "need_human") {
         return {
@@ -5681,9 +5751,30 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
         `대기 중인 노드가 아님: ${nodeId}. pf_run_next로 먼저 진행하라.`,
       );
     }
+    if (st.suspended.kind === "need_agent") {
+      // host 실행 완료 알림: report 존재·완료 조건을 검사한 뒤 다시 진행한다.
+      const chk = checkReport(join(this.procforgeDir, "runs", runId), nodeId);
+      if (!chk.ok) {
+        throw pfError(
+          "bad_request",
+          `report 검사 실패: ${chk.missing.join(", ")} (${chk.path})`,
+        );
+      }
+      writeRunState(this.procforgeDir, {
+        ...st,
+        suspended: undefined,
+        status: "ready",
+      });
+      return this.runStep(runId);
+    }
     if (st.suspended.kind === "need_approval") {
       if (a.value !== true)
         throw pfError("bad_request", "승인은 value=true로 한다.");
+      // M19 결정 6: 외부 영향 승인은 사람 채널(UI·CLI)에서만.
+      const node = await this.core.getNode(st.sessionId, nodeId);
+      if (node.sideEffect === "external") {
+        throw pfError("conflict", "외부 영향 단계는 사람 화면에서 승인해야 합니다");
+      }
       const approved = [...new Set([...st.approved, nodeId])];
       writeRunState(this.procforgeDir, {
         ...st,

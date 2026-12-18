@@ -67,6 +67,20 @@ import { runScript, describeRunError } from "./script-run.js";
 import type { CancelForceReason } from "./script-run.js";
 import { appendRunLog } from "../services/run-log.js";
 import { AgentFailure, AGENT_TIMEOUT_MS, runAgent } from "../services/agent-client.js";
+import {
+  findAgent,
+  loadAgents,
+  permissionRules,
+  resolveAgentModel,
+} from "../services/agents-json.js";
+import {
+  checkReport,
+  readAgentReport,
+  reportPath,
+  writeAgentReport,
+  writeBrief,
+} from "../services/brief.js";
+import { parallelGroups } from "../services/parallel-groups.js";
 import { appendNodeLog, readNodeEvents, type NodeIteration } from "../services/node-log.js";
 import {
   inferPathRole,
@@ -513,6 +527,21 @@ export async function runSession(opts: RunOptions): Promise<RunReport> {
 
     const results: NodeResult[] = [];
     const resultOf = new Map<string, NodeResult>();
+    // M19 결정 7: 병렬은 독립 단계만(같은 파일을 쓰지 않음), 동시 상한 3.
+    // 이 실행기는 노드를 순차 실행하므로, 병렬 가능 그룹이 있으면 순차 실행임을 기록한다.
+    {
+      const stepList = ordered
+        .filter((n) => targets.has(n.id) && !doneSet.has(n.id))
+        .map((n) => ({ id: n.id, dependsOn: effectiveDeps(n, byIdAll) }));
+      const groups = parallelGroups(stepList);
+      const multi = groups.filter((g) => g.length > 1);
+      if (multi.length > 0) {
+        appendRunLog(opts.procforgeDir, runId, {
+          level: "info",
+          message: `병렬 가능 그룹: ${multi.map((g) => `[${g.join(", ")}]`).join(" ")} (동시 상한 3) - 실행기는 순차 실행`,
+        });
+      }
+    }
     for (const n of ordered) {
       const start = Date.now();
       if (doneSet.has(n.id)) {
@@ -1283,21 +1312,91 @@ async function execNodeInner(
       parents.unshift(`${parent.id}: ${parent.goal}`);
       parent = parent.parentId ? byId.get(parent.parentId) : undefined;
     }
+    // M19-agents: 프로필 연결(assignee name → agents.json) + tier→모델 결정 + brief/report.
+    const agentsCfg = loadAgents(opts.procforgeDir);
+    const profile = findAgent(agentsCfg, name);
+    const resolved = resolveAgentModel(agentsCfg, profile, opts.agentModel);
+    const modelLabel = resolved.model
+      ? `${resolved.model.providerID}/${resolved.model.modelID}`
+      : "inherit";
+    const runDirAbs = join(opts.procforgeDir, "runs", runId);
+    const existing = readAgentReport(runDirAbs, n.id);
+    if (existing) {
+      // host 가 이미 report 를 썼다: 재실행 없이 그 결과를 쓴다 (source=reported).
+      outputs.set(n.id, { verdict: "pass", text: existing.body });
+      appendRunLog(opts.procforgeDir, runId, {
+        level: "info",
+        nodeId: n.id,
+        message: `agent report 사용: executor=${existing.meta.executor ?? "?"} model=${existing.meta.model ?? "?"} source=reported`,
+      });
+      return {
+        nodeId: n.id,
+        status: "pass",
+        failedConstraints: [],
+        output: { text: existing.body, sessionId: existing.meta.session ?? "", source: "reported" },
+        durationMs: Date.now() - start,
+      };
+    }
+    const upstream: Record<string, unknown> = {};
+    for (const dep of n.dependsOn ?? []) if (outputs.has(dep)) upstream[dep] = outputs.get(dep);
+    const bp = writeBrief(runDirAbs, {
+      procedure: opts.procedure ?? "(미지정)",
+      runId,
+      nodeId: n.id,
+      goal: n.goal,
+      role: profile?.role ?? "",
+      systemPrompt: profile?.systemPrompt ?? "",
+      tier: profile?.tier ?? "standard",
+      ...(resolved.model ? { model: modelLabel } : {}),
+      params,
+      inputs: upstream,
+      completion: ["결과 요약 1줄", "근거 또는 산출물 경로"],
+      reportPath: reportPath(runDirAbs, n.id),
+    });
+    appendRunLog(opts.procforgeDir, runId, {
+      level: "info",
+      nodeId: n.id,
+      message: `agent brief: ${bp}`,
+    });
+    const executor = opts.agentExecutor ?? "opencode-http";
+    if (executor === "host") {
+      // 호스트가 실행하고 report 를 쓴다. pf_run_supply 가 report 를 검사한다.
+      return {
+        nodeId: n.id,
+        status: "suspended",
+        failedConstraints: [],
+        detail: "need_agent",
+        durationMs: Date.now() - start,
+      };
+    }
+    if (executor === "none") {
+      // AI 단계를 실행하지 않는다 (스크립트·사람 단계만).
+      return {
+        nodeId: n.id,
+        status: "suspended",
+        failedConstraints: [],
+        detail: "need_human",
+        durationMs: Date.now() - start,
+      };
+    }
     const prompt = [
       `절차서: ${opts.procedure ?? "(미지정)"}`,
       `상위 목표: ${parents.length > 0 ? parents.join(" → ") : "(없음)"}`,
       `노드 ${n.id}: ${n.goal}`,
       ...(Object.keys(params).length > 0 ? [`입력: ${JSON.stringify(params)}`] : []),
+      `지시서(brief)를 따른다: ${bp}`,
       "질문하지 말고 주어진 정보로 작업을 끝까지 수행하고, 결과를 마지막에 요약하라.",
     ].join("\n");
     try {
       const r = await runAgent({
-        name,
+        name: profile?.opencodeAgent ?? name,
         prompt,
+        ...(resolved.model ? { model: resolved.model } : {}),
+        ...(profile && profile.systemPrompt.length > 0 ? { system: profile.systemPrompt } : {}),
+        ...(profile ? { permission: permissionRules(profile.permission) } : {}),
         ...(opts.agentBaseUrl ? { baseUrl: opts.agentBaseUrl } : {}),
         ...(opts.agentFetch ? { fetchImpl: opts.agentFetch } : {}),
         ...(opts.agentPollMs !== undefined ? { pollMs: opts.agentPollMs } : {}),
-        ...(opts.agentModel ? { model: opts.agentModel } : {}),
         timeoutMs:
           (n as { timeoutMs?: number }).timeoutMs ?? opts.agentTimeoutMs ?? AGENT_TIMEOUT_MS,
         isCancelled: opts.isRunCancelled,
@@ -1314,12 +1413,24 @@ async function execNodeInner(
             message: `agent abort 실패: ${reason}`,
           }),
       });
+      writeAgentReport(runDirAbs, n.id, {
+        executor: "opencode-http",
+        model: modelLabel,
+        source: "direct",
+        text: r.text,
+        sessionId: r.sessionId,
+      });
+      appendRunLog(opts.procforgeDir, runId, {
+        level: "info",
+        nodeId: n.id,
+        message: `agent 실행: executor=opencode-http model=${modelLabel} source=direct`,
+      });
       outputs.set(n.id, { verdict: "pass", text: r.text, sessionId: r.sessionId });
       return {
         nodeId: n.id,
         status: "pass",
         failedConstraints: [],
-        output: { text: r.text, sessionId: r.sessionId },
+        output: { text: r.text, sessionId: r.sessionId, source: "direct" },
         durationMs: Date.now() - start,
       };
     } catch (e) {

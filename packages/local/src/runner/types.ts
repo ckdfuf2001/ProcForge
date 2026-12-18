@@ -55,6 +55,8 @@ export type RunOptions = {
   agentTimeoutMs?: number;
   /** M17-1: settings 모델 (provider/model) */
   agentModel?: { providerID: string; modelID: string };
+  /** M19-agents: AI 단계 실행기 (settings.json executor, 기본 opencode-http) */
+  agentExecutor?: "opencode-http" | "host" | "none";
 };
 
 export type NodeResultStatus =
@@ -78,7 +80,7 @@ export type NodeResult = {
   /** map 항목 실패 인덱스 (M5.5-1) */
   failedItems?: number[];
   /** M16-6: agent 성공 출력 */
-  output?: { text: string; sessionId: string };
+  output?: { text: string; sessionId: string; source?: "direct" | "reported" };
   durationMs: number;
 };
 

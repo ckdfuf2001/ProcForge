@@ -11,6 +11,10 @@ export type AgentRunInput = {
   pollMs?: number;
   timeoutMs?: number;
   model?: { providerID: string; modelID: string };
+  /** M19-agents: 에이전트 시스템 프롬프트 (메시지에 system 으로 전달) */
+  system?: string;
+  /** M19-agents: 세션 permission 규칙 ({permission, pattern, action}) */
+  permission?: { permission: string; pattern: string; action: "allow" | "deny" | "ask" }[];
   isCancelled?: () => boolean;
   onSession?: (sessionId: string) => void;
   onAbortFailure?: (reason: string) => void;
@@ -120,7 +124,10 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
     const createPromise = f(`${base}/session`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: `procforge:${input.name}` }),
+      body: JSON.stringify({
+        title: `procforge:${input.name}`,
+        ...(input.permission ? { permission: input.permission } : {}),
+      }),
     }).then(
       (r) => {
         createResponse = r;
@@ -170,6 +177,7 @@ export async function runAgent(input: AgentRunInput): Promise<{ text: string; se
         parts: [{ type: "text", text: input.prompt }],
         agent: input.name,
         ...(input.model ? { model: input.model } : {}),
+        ...(input.system ? { system: input.system } : {}),
       }),
       signal: ctrl.signal,
     });
