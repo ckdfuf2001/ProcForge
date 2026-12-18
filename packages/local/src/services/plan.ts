@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+﻿import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pfError } from "@proof/shared/errors.js";
 import { writeAtomicFile } from "../fsutil.js";
@@ -28,6 +28,8 @@ export type PlanRecord = {
   lastText?: string;
   lastPartTypes?: string[];
   sessionStatus?: string;
+  permissionRejects?: number;
+  questionAnswers?: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -183,7 +185,8 @@ async function callOpencodeText(
   signal: AbortSignal,
   onSession: (sessionId: string) => void,
   useFormat: boolean,
-  diag: { partTypes: string[] },
+  diag: { partTypes: string[]; permissionRejects: number; questionAnswers: number },
+  modelOverride?: { providerID: string; modelID: string },
 ): Promise<{ text: string; sessionId: string }> {
   const base = llm.baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -199,7 +202,7 @@ async function callOpencodeText(
   if (typeof createdBody.id !== "string" || createdBody.id.length === 0) throw new Error("세션 생성에 실패했습니다");
   const sessionId = createdBody.id;
   onSession(sessionId);
-  const model = parseModel(llm.model, llm.provider);
+  const model = modelOverride;
   const sent = await fetchImpl(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
     method: "POST",
     headers,
@@ -214,13 +217,81 @@ async function callOpencodeText(
   });
   if (sent.status === 401) throw pfError("bad_request", "agent 실패: 인증 필요(401)");
   if (!sent.ok) throw new Error(`요청에 실패했습니다 (${sent.status})`);
+  const handlePending = async (): Promise<void> => {
+    // Proof 분해 세션은 webui 자동 승인에 의존하지 않는다: 권한은 거절.
+    try {
+      const pr = await fetchImpl(`${base}/permission`, { signal: AbortSignal.timeout(3000) });
+      if (pr.ok) {
+        const list = (await pr.json()) as { id?: unknown; sessionID?: unknown }[];
+        for (const item of Array.isArray(list) ? list : []) {
+          if (item.sessionID !== sessionId || typeof item.id !== "string") continue;
+          diag.permissionRejects += 1;
+          try {
+            await fetchImpl(`${base}/permission/${encodeURIComponent(item.id)}/reply`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ reply: "reject" }),
+              signal: AbortSignal.timeout(3000),
+            });
+          } catch {
+            // 응답 실패는 다음 폴링에서 재시도한다.
+          }
+        }
+      }
+    } catch {
+      // 권한 목록 조회 실패는 무시한다.
+    }
+    // 질문은 "가정해서 진행"으로 답한다.
+    try {
+      const qr = await fetchImpl(`${base}/question`, { signal: AbortSignal.timeout(3000) });
+      if (qr.ok) {
+        const list = (await qr.json()) as {
+          id?: unknown;
+          sessionID?: unknown;
+          questions?: { options?: { label?: unknown }[] }[];
+        }[];
+        for (const item of Array.isArray(list) ? list : []) {
+          if (item.sessionID !== sessionId || typeof item.id !== "string") continue;
+          diag.questionAnswers += 1;
+          const answers = (item.questions ?? []).map((q) => {
+            const first = q.options?.[0]?.label;
+            return [typeof first === "string" ? first : "가정해서 진행"];
+          });
+          try {
+            await fetchImpl(`${base}/question/${encodeURIComponent(item.id)}/reply`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ answers }),
+              signal: AbortSignal.timeout(3000),
+            });
+          } catch {
+            // 응답 실패는 다음 폴링에서 재시도한다.
+          }
+        }
+      }
+    } catch {
+      // 질문 목록 조회 실패는 무시한다.
+    }
+  };
+
   for (;;) {
     if (signal.aborted) throw new Error("취소됨");
     const st = await fetchImpl(`${base}/session/status`, { signal });
     if (st.status === 401) throw pfError("bad_request", "agent 실패: 인증 필요(401)");
     if (!st.ok) throw new Error(`상태 확인에 실패했습니다 (${st.status})`);
     const map = (await st.json()) as Record<string, { type?: unknown } | undefined>;
-    const type = map[sessionId]?.type;
+    const row = map[sessionId] as
+      | { type?: unknown; message?: unknown; action?: { reason?: unknown } }
+      | undefined;
+    if (row?.type === "retry") {
+      const reason = String(row.action?.reason ?? "");
+      const message = String(row.message ?? "");
+      if (reason === "free_tier_limit" || /usage exceeded/i.test(message)) {
+        throw new Error("FREE_LIMIT");
+      }
+    }
+    await handlePending();
+    const type = row?.type;
     // busy·retry(무료 한도 대기 등)는 계속 실행 중으로 본다.
     if (type === undefined || type === "idle") break;
     await new Promise<void>((r) => setTimeout(r, PLAN_POLL_MS));
@@ -281,9 +352,10 @@ async function callOpenAiText(
 export async function generatePlanTree(
   procforgeDir: string,
   rec: PlanRecord,
-  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; signal?: AbortSignal; model?: string } = {},
 ): Promise<void> {
   const llm = loadLlmSettings(procforgeDir);
+  const model = opts.model ? parseModel(opts.model, llm.provider) : parseModel(llm.model, llm.provider);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? PLAN_TIMEOUT_MS;
   const ctrl = new AbortController();
@@ -298,7 +370,7 @@ export async function generatePlanTree(
     writePlan(procforgeDir, next);
     Object.assign(rec, next);
   };
-  const diag: { partTypes: string[] } = { partTypes: [] };
+  const diag = { partTypes: [] as string[], permissionRejects: 0, questionAnswers: 0 };
   try {
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -316,6 +388,7 @@ export async function generatePlanTree(
           },
           attempt === 0,
           diag,
+          model,
         );
         text = r.text;
         touch({ lastText: text.slice(0, 500), lastPartTypes: diag.partTypes });
@@ -326,7 +399,13 @@ export async function generatePlanTree(
       }
       try {
         const tree = validateTree(extractJson(text));
-        touch({ status: "ready", tree, error: undefined });
+        touch({
+          status: "ready",
+          tree,
+          error: undefined,
+          permissionRejects: diag.permissionRejects,
+          questionAnswers: diag.questionAnswers,
+        });
         return;
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);
@@ -338,6 +417,16 @@ export async function generatePlanTree(
     const msg = e instanceof Error ? e.message : String(e);
     if (rec.cancelRequested) {
       touch({ status: "cancelled", error: "취소됨" });
+      return;
+    }
+    if (msg === "FREE_LIMIT") {
+      touch({
+        status: "failed",
+        error: "무료 사용 한도 초과 — 다른 모델을 고르거나 나중에 다시 시도",
+        lastPartTypes: diag.partTypes,
+        permissionRejects: diag.permissionRejects,
+        questionAnswers: diag.questionAnswers,
+      });
       return;
     }
     if (signal.aborted || msg === "취소됨") {
@@ -355,6 +444,8 @@ export async function generatePlanTree(
         error: `응답 시간 초과(${Math.round(timeoutMs / 1000)}초)`,
         lastPartTypes: diag.partTypes,
         sessionStatus,
+        permissionRejects: diag.permissionRejects,
+        questionAnswers: diag.questionAnswers,
       });
       return;
     }

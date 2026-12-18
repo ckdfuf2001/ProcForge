@@ -1,4 +1,4 @@
-import {
+﻿import {
   createServer,
   type IncomingMessage,
   type Server,
@@ -504,7 +504,7 @@ export async function createUiServer(opts: {
         // M17-2: 내장 분해 계획.
         if (req.method === "POST" && url.pathname === "/api/plan") {
           const body = (await readJsonBody(req, res)) ?? {};
-          send(res, await opts.app.createPlan({ request: String((body as { request?: unknown }).request ?? "") }));
+          send(res, await opts.app.createPlan({ request: String((body as { request?: unknown }).request ?? ""), model: (body as { model?: string }).model }));
           return;
         }
         const mPlanGet = /^\/api\/plan\/([^/]+)$/.exec(url.pathname);

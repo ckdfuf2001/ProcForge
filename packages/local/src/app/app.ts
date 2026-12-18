@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, appendFileSync, mkdirSync, statSync, writeFileSync, utimesSync, unlinkSync } from "node:fs";
+﻿import { existsSync, readFileSync, readdirSync, appendFileSync, mkdirSync, statSync, writeFileSync, utimesSync, unlinkSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { join, resolve, basename } from "node:path";
 import type { CoreClient } from "@proof/shared/core-client.js";
@@ -4130,7 +4130,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
   private planControllers = new Map<string, AbortController>();
 
   /** M17-2: LLM 계획 생성 시작. */
-  async createPlan(input: { request: string }): Promise<{ planId: string; sessionId?: string }> {
+  async createPlan(input: { request: string; model?: string }): Promise<{ planId: string; sessionId?: string }> {
     const request = String(input.request ?? "").trim();
     if (!request) throw pfError("bad_request", "요청이 필요합니다");
     if (hasRunningPlan(this.procforgeDir)) throw pfError("conflict", "실행 중인 계획이 있습니다");
@@ -4146,6 +4146,7 @@ private hasAnyApproval(sessionId: string, nodeId: string): boolean {
     const ctrl = new AbortController();
     this.planControllers.set(planId, ctrl);
     void generatePlanTree(this.procforgeDir, rec, {
+      ...(input.model ? { model: input.model } : {}),
       fetchImpl: this.agentDeps.fetchImpl ?? fetch,
       signal: ctrl.signal,
     }).finally(() => this.planControllers.delete(planId));

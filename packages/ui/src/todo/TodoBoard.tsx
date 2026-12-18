@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createTodoApi,
   type PlanTree,
@@ -229,7 +229,7 @@ function PlanNodeEditor({
 }
 
 /** apiBase prop만 받는다. 절대 URL은 createTodoApi가 거부한다. */
-export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
+export function TodoBoard({ apiBase = "/api", defaultModel }: { apiBase?: string; defaultModel?: string }) {
   const api = useMemo(() => createTodoApi(apiBase), [apiBase]);
   const [procedures, setProcedures] = useState<ProcedureRow[]>([]);
   const [selected, setSelected] = useState("");
@@ -452,7 +452,7 @@ export function TodoBoard({ apiBase = "/api" }: { apiBase?: string }) {
     setPlanError(null);
     setPlanTree(null);
     try {
-      const r = await api.createPlan(planRequest.trim());
+      const r = await api.createPlan(planRequest.trim(), defaultModel);
       setPlanId(r.planId);
       setPlanStatus("running");
     } catch (e) {

@@ -1,4 +1,4 @@
-export type TodoAssignee = { kind: string; name?: string };
+﻿export type TodoAssignee = { kind: string; name?: string };
 export type PlanTree = { goal: string; assignee?: TodoAssignee; children?: PlanTree[] };
 export type TodoNode = {
   nodeId: string;
@@ -132,10 +132,10 @@ export function createTodoApi(apiBase: string, deps: TodoApiDeps = {}) {
         body: JSON.stringify({ nodeId, approvalHash, expectedRevision, approved: true }),
       }),
     samples: () => request<{ created: string[] }>("/samples", { method: "POST" }),
-    createPlan: (req: string) =>
+    createPlan: (req: string, model?: string) =>
       request<{ planId: string; sessionId?: string }>("/plan", {
         method: "POST",
-        body: JSON.stringify({ request: req }),
+        body: JSON.stringify({ request: req, ...(model ? { model } : {}) }),
       }),
     getPlan: (planId: string) =>
       request<{

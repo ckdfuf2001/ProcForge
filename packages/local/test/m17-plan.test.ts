@@ -16,10 +16,14 @@ let server: Server | null = null;
 let base = "";
 let modelSeen = "";
 let aborts = 0;
-let mode: "ok" | "badjson" | "fail" | "fenced" | "surround" | "formatempty" = "ok";
+let mode: "ok" | "badjson" | "fail" | "fenced" | "surround" | "formatempty" | "freelimit" = "ok";
 let busy = false;
 let msgGets = 0;
 let postBodies: string[] = [];
+let pendingPermissions: { id: string; sessionID: string }[] = [];
+let pendingQuestions: { id: string; sessionID: string; questions: { options: { label: string }[] }[] }[] = [];
+let permissionReplies = 0;
+let questionReplies = 0;
 
 const TREE = {
   goal: "날짜 쓰기",
@@ -39,6 +43,10 @@ beforeEach(async () => {
   modelSeen = "";
   msgGets = 0;
   postBodies = [];
+  pendingPermissions = [];
+  pendingQuestions = [];
+  permissionReplies = 0;
+  questionReplies = 0;
   server = createServer(async (req, res) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     const chunks: Buffer[] = [];
@@ -49,6 +57,18 @@ beforeEach(async () => {
       res.end(JSON.stringify(v));
     };
     if (p === "/session") return json({ id: "ses-plan-1" });
+    if (p === "/permission") return json(pendingPermissions);
+    if (p.startsWith("/permission/") && p.endsWith("/reply") && req.method === "POST") {
+      permissionReplies += 1;
+      pendingPermissions = pendingPermissions.filter((x) => !p.includes(x.id));
+      return json({});
+    }
+    if (p === "/question") return json(pendingQuestions);
+    if (p.startsWith("/question/") && p.endsWith("/reply") && req.method === "POST") {
+      questionReplies += 1;
+      pendingQuestions = pendingQuestions.filter((x) => !p.includes(x.id));
+      return json({});
+    }
     if (p === "/session/ses-plan-1/message" && req.method === "POST") {
       postBodies.push(text);
       try {
@@ -107,6 +127,15 @@ beforeEach(async () => {
       return json({});
     }
     if (p === "/session/status") {
+      if (mode === "freelimit") {
+        return json({
+          "ses-plan-1": {
+            type: "retry",
+            message: "Free usage exceeded, subscribe to Go",
+            action: { reason: "free_tier_limit" },
+          },
+        });
+      }
       return json(busy ? { "ses-plan-1": { type: "busy" } } : {});
     }
     return json({});
@@ -283,4 +312,45 @@ describe("M17-2 plan", () => {
     const nodes = await app.listRunNodes({ runId: run.runId });
     expect(nodes.summary.percent).toBe(100);
   }, 60000);
+
+  it("무료 한도면 즉시 failed (5초 이내)", async () => {
+    mode = "freelimit";
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const t = Date.now();
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("failed");
+    expect(Date.now() - t).toBeLessThan(5000);
+    expect((await app.getPlan({ planId })).error).toContain("무료 사용 한도 초과");
+  }, 30000);
+
+  it("permission은 거절하고 계속한다", async () => {
+    pendingPermissions = [{ id: "per1", sessionID: "ses-plan-1" }];
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect(permissionReplies).toBe(1);
+    expect((await app.getPlan({ planId })).permissionRejects).toBe(1);
+  }, 30000);
+
+  it("question은 가정하고 진행으로 답한 뒤 계속한다", async () => {
+    pendingQuestions = [
+      { id: "q1", sessionID: "ses-plan-1", questions: [{ options: [{ label: "가정해서 진행" }] }] },
+    ];
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect(questionReplies).toBe(1);
+    expect((await app.getPlan({ planId })).questionAnswers).toBe(1);
+  }, 30000);
+
+  it("전달된 model이 settings보다 우선한다", async () => {
+    const app = mkApp();
+    await app.saveLlmSettings({ llm: { provider: "opencode", baseUrl: base, model: "opencode/build-max" } });
+    const { planId } = await app.createPlan({ request: "hello.txt에 날짜 쓰기", model: "openrouter/other-model" });
+    expect(await waitStatus(app, planId)).toBe("ready");
+    expect(modelSeen).toBe("openrouter/other-model");
+  }, 30000);
 });
